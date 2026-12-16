@@ -71,10 +71,17 @@ Require-File $VsWhere
 $VS = (& $VsWhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
 if (-not $VS) { throw 'Visual Studio C++ installation not found.' }
 $RedistRoot = Join-Path $VS 'VC\Redist\MSVC'
-$CRT = @(Get-ChildItem -LiteralPath $RedistRoot -Directory | Sort-Object { [version]$_.Name } -Descending | ForEach-Object {
-    $D = Join-Path $_.FullName 'x64\Microsoft.VC143.CRT'
-    if (Test-Path -LiteralPath $D -PathType Container) { $D }
-}) | Select-Object -First 1
+# MSVC redist roots may also contain the nonnumeric v143 alias.
+$CRT = @(Get-ChildItem -LiteralPath $RedistRoot -Directory |
+    Where-Object { $_.Name -match '^\d+\.\d+(\.\d+){0,2}$' } |
+    Sort-Object { [version]$_.Name } -Descending | ForEach-Object {
+        $D = Join-Path $_.FullName 'x64\Microsoft.VC143.CRT'
+        if (Test-Path -LiteralPath $D -PathType Container) { $D }
+    }) | Select-Object -First 1
+if (-not $CRT) {
+    $Alias = Join-Path $RedistRoot 'v143\x64\Microsoft.VC143.CRT'
+    if (Test-Path -LiteralPath $Alias -PathType Container) { $CRT = $Alias }
+}
 if (-not $CRT) { throw 'App-local VC143 runtime files not found.' }
 Get-ChildItem -LiteralPath $CRT -File -Filter '*.dll' | Copy-Item -Destination $Bundle
 

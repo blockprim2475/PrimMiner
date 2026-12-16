@@ -23,6 +23,34 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'aqt install failed' }
           aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 --outputdir "$env:RUNNER_TEMP\qt"
           if ($LASTEXITCODE -ne 0) { throw 'Qt download failed' }
+      - name: Configure vcpkg binary cache
+        id: vcpkg-key
+        shell: pwsh
+        run: |
+          $Cache = Join-Path $env:RUNNER_TEMP 'primminer-vcpkg-cache'
+          New-Item -Path $Cache -ItemType Directory -Force | Out-Null
+          "VCPKG_DEFAULT_BINARY_CACHE=$Cache" >> $env:GITHUB_ENV
+          "VCPKG_BINARY_SOURCES=clear;files,$Cache,readwrite" >> $env:GITHUB_ENV
+          $VcpkgHash = (Get-FileHash (Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe') -Algorithm SHA256).Hash
+          $PortHash = (Get-FileHash (Join-Path $env:VCPKG_INSTALLATION_ROOT 'ports\openssl\portfile.cmake') -Algorithm SHA256).Hash
+          "key=primminer-vcpkg-windows2022-x64-$VcpkgHash-$PortHash" >> $env:GITHUB_OUTPUT
+      - name: Restore cached dependencies
+        id: deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/primminer-vcpkg-cache
+          key: ${{ steps.vcpkg-key.outputs.key }}
+      - name: Build OpenSSL dependency
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install openssl:x64-windows --vcpkg-root "$env:VCPKG_INSTALLATION_ROOT"
+          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL install failed' }
+      - name: Save compiled dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/primminer-vcpkg-cache
+          key: ${{ steps.vcpkg-key.outputs.key }}
       - name: Build, package, test offline
         shell: pwsh
         run: |
