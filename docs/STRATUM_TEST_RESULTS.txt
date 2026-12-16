@@ -1,0 +1,44 @@
+Internal ctest changing into directory: /tmp/zeev02-build
+UpdateCTestConfiguration  from :/tmp/zeev02-build/DartConfiguration.tcl
+Parse Config file:/tmp/zeev02-build/DartConfiguration.tcl
+UpdateCTestConfiguration  from :/tmp/zeev02-build/DartConfiguration.tcl
+Parse Config file:/tmp/zeev02-build/DartConfiguration.tcl
+Test project /tmp/zeev02-build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: pow-vectors
+
+1: Test command: /tmp/zeev02-build/pow-tests
+1: Working Directory: /tmp/zeev02-build
+1: Test timeout computed to be: 1500
+1: All offline reference checks passed
+1/2 Test #1: pow-vectors ......................   Passed    0.01 sec
+test 2
+    Start 2: stratum-loopback
+
+2: Test command: /opt/pyvenv/bin/python3 "/mnt/data/ZeevMiner_0.2.0/tests/test_stratum.py" "/tmp/zeev02-build/zeevminer-cli"
+2: Working Directory: /tmp/zeev02-build
+2: Test timeout computed to be: 45
+2: test_accept (__main__.Tests.test_accept) ... Loopback mock share: {"accepted": true, "attempted": 567, "nonce": 566, "digest": "002f2cd800ed6504c7ee14194f496b39f1ede273f52d45714a3bc33daa0c61fb"}
+2: ok
+2: test_invalid_job (__main__.Tests.test_invalid_job) ... ok
+2: test_reject_auth (__main__.Tests.test_reject_auth) ... ok
+2: test_reject_share (__main__.Tests.test_reject_share) ... ok
+2: test_scan_no_candidate (__main__.Tests.test_scan_no_candidate) ... ok
+2: test_targets (__main__.Tests.test_targets) ... ok
+2: test_vectors (__main__.Tests.test_vectors) ... ok
+2: 
+2: ----------------------------------------------------------------------
+2: Ran 7 tests in 0.191s
+2: 
+2: OK
+2/2 Test #2: stratum-loopback .................   Passed    2.27 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   2.28 sec

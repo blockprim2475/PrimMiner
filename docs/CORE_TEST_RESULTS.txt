@@ -1,0 +1,9 @@
+Internal ctest changing into directory: /tmp/zeevminer-build
+Test project /tmp/zeevminer-build
+    Start 1: pow-vectors
+1/1 Test #1: pow-vectors ......................   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.01 sec
+Offline CPU benchmark: 348237 H/s (12000 hashes); no rewards or network traffic

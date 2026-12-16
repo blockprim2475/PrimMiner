@@ -1,0 +1,40 @@
+name: PrimMiner Windows x64 portable (internal dev)
+"on":
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/windows-portable.yml"
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare Qt MSVC x64
+        shell: pwsh
+        run: |
+          python -m pip install 'aqtinstall==3.3.0'
+          if ($LASTEXITCODE -ne 0) { throw 'aqt install failed' }
+          aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 --outputdir "$env:RUNNER_TEMP\qt"
+          if ($LASTEXITCODE -ne 0) { throw 'Qt download failed' }
+      - name: Build, package, test offline
+        shell: pwsh
+        run: |
+          $Qt = Join-Path $env:RUNNER_TEMP 'qt\6.8.3\msvc2022_64'
+          if (-not (Test-Path "$Qt\bin\windeployqt.exe")) { throw "Qt kit missing: $Qt" }
+          & .\scripts\build-windows-portable.ps1 -QtRoot $Qt -VcpkgRoot $env:VCPKG_INSTALLATION_ROOT
+      - name: Upload portable ZIP and SHA256 (not a public release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrimMiner-0.3.3-Windows-x64-Portable
+          path: |
+            dist/PrimMiner-0.3.3-Windows-x64-Portable.zip
+            dist/PrimMiner-0.3.3-Windows-x64-Portable.zip.sha256
+          if-no-files-found: error
+          retention-days: 14

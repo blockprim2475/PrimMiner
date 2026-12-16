@@ -1,0 +1,18 @@
+#include "pow.hpp"
+#include <algorithm>
+#include <iostream>
+#include <stdexcept>
+#include <charconv>
+#include <limits>
+int main(int argc,char**argv){try{
+ if(argc==2&&std::string(argv[1])=="benchmark"){auto b=zeev::benchmark();std::cout<<"Offline CPU benchmark: "<<b.hashes_per_second<<" H/s ("<<b.hashes<<" hashes); no rewards or network traffic\n";return 0;}
+ if((argc==5||argc==6)&&std::string(argv[1])=="scan-node"){
+  auto w=zeev::prepare_node_header(zeev::unhex(argv[2]));auto target=zeev::unhex(argv[3]);if(target.size()!=32)throw std::invalid_argument("target must be 32 bytes");
+  unsigned limit=0;std::string n=argv[4];auto [end,ec]=std::from_chars(n.data(),n.data()+n.size(),limit);if(ec!=std::errc{}||end!=n.data()+n.size()||limit<1||limit>50000)throw std::invalid_argument("scan limit 1..50000");
+  std::uint32_t start=0; if(argc==6){std::string v=argv[5];auto [e,c]=std::from_chars(v.data(),v.data()+v.size(),start);if(c!=std::errc{}||e!=v.data()+v.size())throw std::invalid_argument("invalid start nonce");} if(std::uint64_t(start)+limit>std::uint64_t(std::numeric_limits<std::uint32_t>::max())+1)throw std::invalid_argument("nonce range wraps");
+  for(unsigned i=0;i<limit;++i){const auto nonce=start+i;zeev::set_nonce(w,nonce);auto h=zeev::share_hash(w,zeev::WorkFormat::ZeevPreparedCommit);if(!std::lexicographical_compare(target.begin(),target.end(),h.begin(),h.end())){std::cout<<"{\"nonce\":"<<nonce<<",\"digest\":\""<<zeev::hex(h)<<"\",\"attempted\":"<<i+1<<"}\n";return 0;}}
+  std::cout<<"{\"nonce\":null,\"attempted\":"<<limit<<"}\n";return 0;
+ }
+ if(argc==3){std::string cmd=argv[1];auto b=zeev::unhex(argv[2]);zeev::Work w{};if(cmd=="node-share")w=zeev::prepare_node_header(b);else if(cmd=="prepared-share"||cmd=="handshake-share"){if(b.size()!=w.size())throw std::invalid_argument("work must be 256 bytes");std::copy(b.begin(),b.end(),w.begin());}else throw std::invalid_argument("unknown command");auto h=zeev::share_hash(w,cmd=="handshake-share"?zeev::WorkFormat::HandshakeMaskHash:zeev::WorkFormat::ZeevPreparedCommit);std::cout<<zeev::hex(h)<<'\n';return 0;}
+ std::cout<<"PrimMiner 0.3.3-dev — offline only\nUsage: primminer-cli benchmark | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START]\n";return argc==1?0:2;
+ }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Developer-only testnet probe and one-share CPU pilot, explicitly invoked.
+No mainnet mode, default endpoint, private keys, background mining, or retries.
+"""
+import argparse
+import json
+import re
+import secrets
+import socket
+import ssl
+import sys
+from pathlib import Path
+from stratum import Session, share_target
+
+
+def valid_worker(value):
+    # Verify Bech32/Bech32m checksum and the observed 'zv' HRP. This is not
+    # an assertion of network identity or ownership; verify address in wallet.
+    address, dot, worker = value.partition('.')
+    if not re.fullmatch(r'[a-z0-9]{8,90}', address) or not address.startswith('zv1'):
+        return False
+    if dot and not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', worker):
+        return False
+    alphabet='qpzry9x8gf2tvdw0s3jn54khce6mua7l'
+    try:
+        values=[alphabet.index(c) for c in address[3:]]
+    except ValueError:
+        return False
+    if len(values) < 8 or values[0]>16:
+        return False
+    chk=1
+    for v in [ord(c)>>5 for c in 'zv']+[0]+[ord(c)&31 for c in 'zv']+values:
+        top=chk>>25; chk=((chk&0x1ffffff)<<5)^v
+        for i,g in enumerate([0x3b6a57b2,0x26508e6d,0x1ea119fa,0x3d4233dd,0x2a1462b3]):
+            if (top>>i)&1: chk ^= g
+    version=values[0]
+    if chk != (1 if version==0 else 0x2bc830a3):
+        return False
+    # SegWit convertbits: reject nonzero or excessive trailing pad bits.
+    acc=bits=0; program=[]
+    for v in values[1:-6]:
+        acc=(acc<<5)|v; bits+=5
+        while bits>=8:
+            bits-=8; program.append((acc>>bits)&255)
+        acc &= (1<<bits)-1
+    if bits>=5 or acc or not 2<=len(program)<=40:
+        return False
+    return version!=0 or len(program) in (20,32)
+
+
+def config(args):
+    if not args.confirm_testnet:
+        raise ValueError('explicit --confirm-testnet is required; verify network identity with pool operator')
+    if not re.fullmatch(r'[A-Za-z0-9.-]{1,253}',args.host) or args.host.startswith('.') or not 1<=args.port<=65535:
+        raise ValueError('specify a hostname or IPv4 address and valid port, not a URL')
+    if args.mode=='pilot':
+        if not args.worker or not valid_worker(args.worker):
+            raise ValueError('pilot requires a valid zv Bech32/Bech32m payout address, optionally .worker')
+        if not args.core or not Path(args.core).is_file():
+            raise ValueError('pilot requires the built primminer-cli executable path')
+        if not 1<=args.hash_limit<=1000000 or not 1<=args.batch<=50000:
+            raise ValueError('hash limit 1..1000000; batch 1..50000')
+        share_target(1,args.multiplier)
+
+
+def connect(args):
+    raw=socket.create_connection((args.host,args.port),timeout=5)
+    if args.transport=='tcp':
+        return raw
+    try:
+        return ssl.create_default_context().wrap_socket(raw,server_hostname=args.host)
+    except BaseException:
+        raw.close();raise
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('mode',choices=['probe','pilot'])
+    p.add_argument('--host',required=True);p.add_argument('--port',required=True,type=int)
+    p.add_argument('--transport',choices=['tls','tcp'],default='tls')
+    p.add_argument('--confirm-testnet',action='store_true',help='operator confirmed this is a testnet listener')
+    p.add_argument('--worker',help='testnet payout address, optionally .worker; not a private key')
+    p.add_argument('--core',help='path to built primminer-cli executable')
+    p.add_argument('--multiplier',type=float,default=1.0,help='source default 1.0; confirm deployed pool settings')
+    p.add_argument('--hash-limit',type=int,default=50000);p.add_argument('--batch',type=int,default=4096)
+    args=p.parse_args()
+    try:
+        config(args)
+        with connect(args) as sock:
+            session=Session(sock)
+            try:
+                session.subscribe()
+                if args.mode=='probe':
+                    session.wait_job();session.drain_notifications()
+                    result={'mode':'probe','subscribed':True,'authorized':False,'submitted':False,
+                            'difficulty':session.difficulty,'job_id':session.job.job_id,
+                            'bits':f'{session.job.bits:08x}','ntime':f'{session.job.ntime:08x}',
+                            'extranonce2_bytes':4,'network':'operator-declared testnet; not independently authenticated'}
+                else:
+                    session.authorize(args.worker)
+                    result=session.run_bounded(args.worker,str(Path(args.core).resolve()),args.multiplier,args.hash_limit,args.batch,secrets.token_bytes(4))
+                    result['mode']='pilot';result['network']='operator-declared testnet; not independently authenticated'
+                print(json.dumps(result,indent=2))
+                return 0 if args.mode=='probe' or result.get('accepted') is True else 3
+            finally:session.close()
+    except Exception as exc:
+        print(f'Testnet diagnostic failed: {exc}',file=sys.stderr);return 1
+
+if __name__=='__main__':sys.exit(main())

@@ -1,0 +1,32 @@
+PrimMiner 0.3.3 — Linux offline regression; Windows workflow and Qt executable not run.
+PrimMiner 0.3.3-dev — offline only
+Usage: primminer-cli benchmark | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START]
+All offline reference checks passed
+test_accept (__main__.Tests.test_accept) ... Loopback mock share: {"accepted": true, "attempted": 567, "nonce": 566, "digest": "002f2cd800ed6504c7ee14194f496b39f1ede273f52d45714a3bc33daa0c61fb"}
+ok
+test_invalid_job (__main__.Tests.test_invalid_job) ... ok
+test_reject_auth (__main__.Tests.test_reject_auth) ... ok
+test_reject_share (__main__.Tests.test_reject_share) ... ok
+test_scan_no_candidate (__main__.Tests.test_scan_no_candidate) ... ok
+test_targets (__main__.Tests.test_targets) ... ok
+test_vectors (__main__.Tests.test_vectors) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.112s
+
+OK
+test_bech32_and_confirmation (__main__.Tests.test_bech32_and_confirmation) ... ok
+test_cli_tcp_probe_and_pilot (__main__.Tests.test_cli_tcp_probe_and_pilot) ... CLI pilot fixture: {"accepted": true, "submitted": true, "attempted": 1, "discarded_batches": 0, "elapsed_seconds": 0.005, "effective_hashes_per_second": 193.0, "reason": "pool accepted share", "nonce": "00000000", "digest": "6ef2e83e751ee9af0bff3e5d711377ed5975eb4055f2c18453588546ec75eede", "job_id": "pilot-a", "mode": "pilot", "network": "operator-declared testnet; not independently authenticated"}
+ok
+test_difficulty_change_discards_candidate (__main__.Tests.test_difficulty_change_discards_candidate) ... ok
+test_explicit_nonzero_range (__main__.Tests.test_explicit_nonzero_range) ... ok
+test_no_candidate_nonoverlap (__main__.Tests.test_no_candidate_nonoverlap) ... ok
+test_partial_and_oversize (__main__.Tests.test_partial_and_oversize) ... ok
+test_probe_protocol (__main__.Tests.test_probe_protocol) ... ok
+test_stale_candidate_and_accept (__main__.Tests.test_stale_candidate_and_accept) ... Stale-job test: {"accepted": true, "submitted": true, "attempted": 2, "discarded_batches": 1, "elapsed_seconds": 0.009, "effective_hashes_per_second": 224.0, "reason": "pool accepted share", "nonce": "00000000", "digest": "5bc9f675d5271d79c4809eb0adcdf96ecbf9e89c4c69330b28c332a98cf19c03", "job_id": "pilot-b"}
+ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.182s
+
+OK
