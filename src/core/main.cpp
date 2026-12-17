@@ -6,6 +6,21 @@
 #include <limits>
 int main(int argc,char**argv){try{
  if(argc==2&&std::string(argv[1])=="benchmark"){auto b=zeev::benchmark();std::cout<<"Offline CPU benchmark: "<<b.hashes_per_second<<" H/s ("<<b.hashes<<" hashes); no rewards or network traffic\n";return 0;}
+ if(argc==7&&std::string(argv[1])=="scan-node-parallel"){
+  auto work=zeev::prepare_node_header(zeev::unhex(argv[2]));
+  auto target_bytes=zeev::unhex(argv[3]);if(target_bytes.size()!=32)throw std::invalid_argument("target must be 32 bytes");
+  zeev::Hash target{};std::copy(target_bytes.begin(),target_bytes.end(),target.begin());
+  auto parse=[](const char* arg){std::uint32_t n=0;std::string v=arg;auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),n);if(ec!=std::errc{}||end!=v.data()+v.size())throw std::invalid_argument("invalid integer argument");return n;};
+  auto count=parse(argv[4]),start=parse(argv[5]),workers=parse(argv[6]);
+  auto result=zeev::scan_prepared_parallel(work,target,start,count,workers);
+  std::cout<<"{\"nonce\":";
+  if(result.nonce)std::cout<<*result.nonce<<",\"digest\":\""<<zeev::hex(result.digest)<<"\"";
+  else std::cout<<"null";
+  std::cout<<",\"attempted\":"<<result.attempted<<",\"workers\":"<<result.workers
+           <<",\"elapsed_seconds\":"<<result.elapsed_seconds
+           <<",\"hashes_per_second\":"<<result.attempted/result.elapsed_seconds<<"}\n";
+  return 0;
+ }
  if((argc==5||argc==6)&&std::string(argv[1])=="scan-node"){
   auto w=zeev::prepare_node_header(zeev::unhex(argv[2]));auto target=zeev::unhex(argv[3]);if(target.size()!=32)throw std::invalid_argument("target must be 32 bytes");
   unsigned limit=0;std::string n=argv[4];auto [end,ec]=std::from_chars(n.data(),n.data()+n.size(),limit);if(ec!=std::errc{}||end!=n.data()+n.size()||limit<1||limit>50000)throw std::invalid_argument("scan limit 1..50000");
@@ -14,5 +29,5 @@ int main(int argc,char**argv){try{
   std::cout<<"{\"nonce\":null,\"attempted\":"<<limit<<"}\n";return 0;
  }
  if(argc==3){std::string cmd=argv[1];auto b=zeev::unhex(argv[2]);zeev::Work w{};if(cmd=="node-share")w=zeev::prepare_node_header(b);else if(cmd=="prepared-share"||cmd=="handshake-share"){if(b.size()!=w.size())throw std::invalid_argument("work must be 256 bytes");std::copy(b.begin(),b.end(),w.begin());}else throw std::invalid_argument("unknown command");auto h=zeev::share_hash(w,cmd=="handshake-share"?zeev::WorkFormat::HandshakeMaskHash:zeev::WorkFormat::ZeevPreparedCommit);std::cout<<zeev::hex(h)<<'\n';return 0;}
- std::cout<<"PrimMiner 0.4.1-alpha — offline only\nUsage: primminer-cli benchmark | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START]\n";return argc==1?0:2;
+ std::cout<<"PrimMiner 0.4.1-alpha — offline only\nUsage: primminer-cli benchmark | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START] | scan-node-parallel HEX TARGET LIMIT START WORKERS\n";return argc==1?0:2;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -1,6 +1,8 @@
 #include "pow.hpp"
 #include <iostream>
 #include <stdexcept>
+#include <algorithm>
+#include <limits>
 using namespace zeev;
 void require(bool condition,const char* msg){if(!condition)throw std::runtime_error(msg);}
 int main(){try{Work w{};
@@ -17,4 +19,31 @@ set_nonce(w,0x12345678);require(w[0]==0x78&&w[3]==0x12,"nonce little endian");
 bool rejected=false;try{prepare_node_header(Bytes(235));}catch(const std::invalid_argument&){rejected=true;}require(rejected,"reject bad header size");
 rejected=false;try{unhex("zz");}catch(const std::invalid_argument&){rejected=true;}require(rejected,"reject malformed hex");
 auto r=benchmark(120);require(r.hashes==120&&r.hashes_per_second>0&&!r.samples.empty(),"bounded benchmark");
+// Parallel engine: same independently checked reference hash, deterministic
+// lowest candidate, exact attempt accounting even when target is easy.
+auto prepared=prepare_node_header(raw);
+Hash max_target{};max_target.fill(255);Hash min_target{};
+for(unsigned workers: {1u,2u,4u,9u}){
+ auto easy=scan_prepared_parallel(prepared,max_target,678,41,workers);
+ require(easy.nonce&&*easy.nonce==678&&easy.attempted==41&&easy.workers>=1&&easy.workers<=workers,"parallel easy range");
+ auto one=prepared;set_nonce(one,678);require(easy.digest==share_hash(one,WorkFormat::ZeevPreparedCommit),"parallel digest");
+ auto impossible=scan_prepared_parallel(prepared,min_target,678,41,workers);
+ require(!impossible.nonce&&impossible.attempted==41,"parallel empty range");
+ // Fixture target derived from the minimum of independent sequential nonce digests.
+ Hash target=share_hash(prepared,WorkFormat::ZeevPreparedCommit);
+ std::optional<std::uint32_t> found;Hash expected{};
+ for(std::uint32_t n=9123;n<9224;++n){
+  auto candidate=prepared;set_nonce(candidate,n);auto digest=share_hash(candidate,WorkFormat::ZeevPreparedCommit);
+  if(!std::lexicographical_compare(target.begin(),target.end(),digest.begin(),digest.end())){found=n;expected=digest;break;}
+ }
+ auto scan=scan_prepared_parallel(prepared,target,9123,101,workers);
+ require(scan.nonce==found&&scan.attempted==101&&(!found||scan.digest==expected),"parallel matches sequential reference");
+}
+auto final=scan_prepared_parallel(prepared,max_target,std::numeric_limits<std::uint32_t>::max(),1,32);
+require(final.nonce&&*final.nonce==std::numeric_limits<std::uint32_t>::max()&&final.attempted==1&&final.workers==1,"parallel uint32 boundary");
+for(unsigned bad:{0u,33u}){
+ rejected=false;try{scan_prepared_parallel(prepared,max_target,0,3,bad);}catch(const std::invalid_argument&){rejected=true;}
+ require(rejected,"parallel invalid workers rejected");
+}
+rejected=false;try{scan_prepared_parallel(prepared,max_target,std::numeric_limits<std::uint32_t>::max(),2,2);}catch(const std::invalid_argument&){rejected=true;}require(rejected,"parallel wrap rejected");
 std::cout<<"All offline reference checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

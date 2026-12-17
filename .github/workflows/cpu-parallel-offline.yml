@@ -1,0 +1,61 @@
+name: Windows CPU parallel reference checks
+"on":
+  workflow_dispatch:
+  push:
+    branches: [cpu-parallel-engine]
+    paths:
+      - ".github/workflows/cpu-parallel-offline.yml"
+      - "src/core/**"
+      - "tests/**"
+      - "CMakeLists.txt"
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Configure vcpkg binary cache
+        id: vcpkg-key
+        shell: pwsh
+        run: |
+          $Cache = Join-Path $env:RUNNER_TEMP 'primminer-vcpkg-cache'
+          New-Item -Path $Cache -ItemType Directory -Force | Out-Null
+          "VCPKG_DEFAULT_BINARY_CACHE=$Cache" >> $env:GITHUB_ENV
+          "VCPKG_BINARY_SOURCES=clear;files,$Cache,readwrite" >> $env:GITHUB_ENV
+          $VcpkgHash = (Get-FileHash (Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe') -Algorithm SHA256).Hash
+          $PortHash = (Get-FileHash (Join-Path $env:VCPKG_INSTALLATION_ROOT 'ports\openssl\portfile.cmake') -Algorithm SHA256).Hash
+          "key=primminer-vcpkg-windows2022-x64-$VcpkgHash-$PortHash" >> $env:GITHUB_OUTPUT
+      - name: Restore cached dependencies
+        id: deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/primminer-vcpkg-cache
+          key: ${{ steps.vcpkg-key.outputs.key }}
+      - name: Install OpenSSL dependency
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install openssl:x64-windows --vcpkg-root "$env:VCPKG_INSTALLATION_ROOT"
+          if ($LASTEXITCODE -ne 0) { throw 'OpenSSL install failed' }
+      - name: Save compiled dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/primminer-vcpkg-cache
+          key: ${{ steps.vcpkg-key.outputs.key }}
+      - name: Build native reference engine
+        shell: pwsh
+        run: |
+          cmake -S . -B build-core -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows -DPRIMMINER_DESKTOP=OFF -DBUILD_TESTING=ON
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+          cmake --build build-core --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'CMake build failed' }
+      - name: Offline reference vectors, parallel scan, localhost protocol
+        shell: pwsh
+        run: |
+          ctest --test-dir build-core -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Offline tests failed' }

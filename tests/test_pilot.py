@@ -46,6 +46,24 @@ class Tests(unittest.TestCase):
             self.assertNotEqual(subprocess.run([CORE,'scan-node',raw.hex(),'ff'*32,limit,start],capture_output=True).returncode,0)
         out=json.loads(subprocess.check_output([CORE,'scan-node',raw.hex(),'ff'*32,'1','4294967295'],text=True))
         self.assertEqual(out['nonce'],4294967295)
+    def test_parallel_cli_reference(self):
+        job=Job.parse(FIELDS);start=431;count=121
+        raw=job.node_header(EXTRA,bytes(4),0)
+        # Choose the minimum digest across a deterministic interval; this
+        # requires agreement across partitions and exact accounting.
+        expected=min((share_digest(job.prepared(EXTRA,bytes(4),n)),n) for n in range(start,start+count))
+        for workers in (1,2,4,9):
+            r=json.loads(subprocess.check_output([CORE,'scan-node-parallel',raw.hex(),expected[0].hex(),str(count),str(start),str(workers)],text=True))
+            self.assertEqual(r['nonce'],expected[1])
+            self.assertEqual(r['digest'],expected[0].hex())
+            self.assertEqual(r['attempted'],count)
+            self.assertTrue(1<=r['workers']<=workers)
+            self.assertGreater(r['hashes_per_second'],0)
+        no=json.loads(subprocess.check_output([CORE,'scan-node-parallel',raw.hex(),'00'*32,str(count),str(start),'4'],text=True))
+        self.assertIsNone(no['nonce']);self.assertEqual(no['attempted'],count)
+        for limit,offset,workers in [('0','0','1'),('50001','0','2'),('2','4294967295','2'),('1','0','0'),('1','0','33')]:
+            r=subprocess.run([CORE,'scan-node-parallel',raw.hex(),'ff'*32,limit,offset,workers],capture_output=True)
+            self.assertNotEqual(r.returncode,0)
     def test_bech32_and_confirmation(self):
         addr=address_fixture();self.assertTrue(valid_worker(addr));self.assertTrue(valid_worker(addr+'.test'))
         for bad in ['bad','zv1invalid',addr[:-1]+('q' if addr[-1]!='q' else 'p'),addr+'.a.b',addr.upper()]:self.assertFalse(valid_worker(bad))

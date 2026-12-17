@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <optional>
 #include <string>
 #include <vector>
 namespace zeev {
@@ -19,6 +20,18 @@ Work prepare_node_header(std::span<const std::uint8_t> serialized);
 // Raw share digest in cryptographic byte order. NOT a consensus block hash.
 Hash share_hash(const Work& work, WorkFormat format);
 void set_nonce(Work& work, std::uint32_t nonce);
+// Offline CPU development primitive. Scan an entire bounded range exactly once,
+// partitioned into disjoint contiguous intervals. Return lowest qualifying nonce
+// and total attempted; do not stop early so the result describes a complete range.
+struct ParallelScanResult {
+    std::optional<std::uint32_t> nonce;
+    Hash digest{};
+    std::uint32_t attempted{};
+    unsigned workers{};
+    double elapsed_seconds{};
+};
+ParallelScanResult scan_prepared_parallel(const Work& prepared, const Hash& target,
+    std::uint32_t start, std::uint32_t count, unsigned requested_workers);
 struct Benchmark { double hashes_per_second{}; std::vector<double> samples; std::uint32_t hashes{}; };
 // Bounded, offline, single-thread CPU benchmark; no network or wallet access.
 Benchmark benchmark(std::uint32_t count=12000);
