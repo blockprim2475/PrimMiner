@@ -1,6 +1,6 @@
-# PrimMiner 0.3.3-dev — Windows Portable Build Preparation
+# PrimMiner 0.4.0-alpha — Windows Testnet Pilot
 
-Published identity: **PrimMiner by BlockPrim**. This patch derives from PrimMiner 0.3.2 and adds Windows x64 desktop packaging and a GUI smoke-test mode. The $4.95 Heritage Collection pricing is unchanged. The mining engine and testnet protocol remain unchanged. This is a developer source package, **not** a production miner or a compiled desktop installer. The 0.3.0 public accepted-share milestone remains open. All automated tests in this package used local fixtures on Linux, not the public testnet.
+Published identity: **PrimMiner by BlockPrim**. This developer branch builds on the validated 0.3.3 Windows x64 portable version, adds an explicit testnet diagnostics panel to Pools, and packages the existing bounded protocol helper as a local executable. This is not a production miner. Public testnet acceptance, continuous mining, GPU/ASIC support and payouts remain unverified or unimplemented. See [pilot gates](docs/TESTNET_PILOT_0.4.0.md).
 
 ## Product direction
 
@@ -10,7 +10,7 @@ Published identity: **PrimMiner by BlockPrim**. This patch derives from PrimMine
 - Windows, macOS and Linux are equal development targets.
 - PrimMiner Community Edition by BlockPrim is free, intended to be open source, with no developer mining fee, hidden mining, ads, subscriptions or paid mining functionality.
 - The approved Copper Dark design is the sole standard interface. The updated dashboard design preview is delivered separately; its mining figures are illustrative and not test measurements.
-- The optional Heritage Collection is one $4.95 USD purchase for the entire library, direct download. No individual purchases, recurring charges or functional restrictions. Theme import, visual assets and storefront are future work. Copper Light is no longer offered in the Settings selector.
+- The optional Heritage Collection is one $4.95 USD purchase for the entire library, direct download. Other future premium interfaces are $9.95 each; no recurring charges or functional restrictions. Theme import, visual assets and storefront are future work. Copper Light is no longer offered in the Settings selector.
 - The app never needs private wallet keys. This build is not a wallet.
 
 ## 1. Build the offline reference engine and run tests
@@ -29,6 +29,8 @@ ctest --test-dir build-core -C Release --output-on-failure
 
 `tools/testnet_pilot.py` is a manually invoked, bounded, cross-platform Python protocol harness using the built C++ reference executable. It has no default endpoint, no mainnet mode, no automatic start, no repeated submission and no private-key inputs. **Do not run against an unverified pool.** The `--confirm-testnet` flag is operator attestation, not cryptographic proof of network identity. The actual testnet Stratum hostname, port and transport must be obtained from the pool operator. A website URL alone is not a Stratum listener. No public pool was contacted for testing this build.
 
+In the packaged Windows build, open **Pools**, enter the verified endpoint and choose **Probe pool**. For a controlled one-share test, also enter the public payout address and operator-confirmed multiplier. Reconfirm testnet status before each operation. The probe does not authorize or submit shares. CLI equivalents follow.
+
 Read-only subscription probe (no authorization or share submission):
 
 ```
@@ -45,7 +47,7 @@ Use `--transport tcp` only for a confirmed plaintext testnet listener. TLS perfo
 
 ## 3. Windows portable build
 
-See `docs/WINDOWS_PORTABLE.md` for the native Windows build, package and validation workflow. A Windows CI run is required to create the actual executable. The source package itself is not runnable.
+See `docs/WINDOWS_PORTABLE.md` for the native Windows build, package and validation workflow. A successful Windows CI run creates the portable ZIP; the source package itself is not runnable. The validated 0.3.3 Windows portable package remains the stable developer baseline.
 
 ## 4. Build desktop source
 
@@ -57,7 +59,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Launch `PrimMiner` (macOS `.app`; Windows `Release/PrimMiner.exe` for multi-config). Qt and CMake are not installed in the current development environment, so the graphical source and CMake configuration have not been compiled or runtime-tested. The CLI and test executable were built directly with GCC, and all offline regression suites passed (see `docs/WINDOWS_PREPARATION_TEST_RESULTS.txt`). The desktop shell still performs an offline benchmark only; the separate Python pilot is not wired into it. The GUI uses a neutral text wordmark, PrimMiner by BlockPrim, pending any formal logo artwork. Packaging, code signing, GPU/ASIC support and the Heritage library are not implemented. No graphical values are fabricated.
+Launch `PrimMiner` (macOS `.app`; Windows `Release/PrimMiner.exe` for multi-config). The diagnostic panel is compiled cross-platform, but the standalone helper is currently packaged only for Windows; the CLI harness remains available for source testing on other operating systems. GCC reference vectors and all 15 Linux loopback tests passed for this alpha source. Windows packaging and GUI testing are CI gates; real desktop visual inspection and live testnet acceptance are still required. No graphical values are fabricated.
 
 ## Source structure
 
@@ -66,7 +68,7 @@ Launch `PrimMiner` (macOS `.app`; Windows `Release/PrimMiner.exe` for multi-conf
 - `tools`: protocol reference and explicit testnet diagnostic
 - `tests`: offline vectors, independent mock-pool verification, diagnostic tests
 - `docs`: design reference, pinned upstream sources, release gates and test evidence
-- `.github/workflows`: proposed three-platform core CI (not executed remotely)
+- `.github/workflows`: three-platform core CI and Windows portable CI
 - `third_party`: HS-Miner MIT notice
 
 Publisher and licensing: PrimMiner by BlockPrim. PrimMiner Community Edition is free; the optional Heritage Collection is $4.95 USD for the full direct-download library. See `docs/PUBLISHER_AND_LICENSING.md` for the current product and licensing status. HS-Miner-derived material retains its MIT notice. New project code is proposed MIT; owner should confirm before publishing. OpenSSL and Qt retain their respective licenses. No upstream GitHub repositories were modified.

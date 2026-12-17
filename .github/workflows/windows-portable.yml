@@ -2,7 +2,7 @@ name: PrimMiner Windows x64 portable (internal dev)
 "on":
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, testnet-pilot-0.4]
     paths:
       - ".github/workflows/windows-portable.yml"
 permissions:
@@ -16,6 +16,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Prepare diagnostic packager
+        shell: pwsh
+        run: |
+          python -m pip install 'pyinstaller==6.22.3'
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller install failed' }
       - name: Prepare Qt MSVC x64
         shell: pwsh
         run: |
@@ -60,9 +65,9 @@ jobs:
       - name: Upload portable ZIP and SHA256 (not a public release)
         uses: actions/upload-artifact@v4
         with:
-          name: PrimMiner-0.3.3-Windows-x64-Portable
+          name: PrimMiner-0.4.0-alpha-Windows-x64-Portable
           path: |
-            dist/PrimMiner-0.3.3-Windows-x64-Portable.zip
-            dist/PrimMiner-0.3.3-Windows-x64-Portable.zip.sha256
+            dist/PrimMiner-0.4.0-alpha-Windows-x64-Portable.zip
+            dist/PrimMiner-0.4.0-alpha-Windows-x64-Portable.zip.sha256
           if-no-files-found: error
           retention-days: 14

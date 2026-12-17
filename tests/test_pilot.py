@@ -1,5 +1,6 @@
 """0.3 readiness tests. All sockets are local; no live shares or addresses."""
 import hashlib
+import os
 import json
 import socket
 import subprocess
@@ -13,6 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from stratum import Session, Job, DIFF1, share_digest
 from testnet_pilot import config, valid_worker
 CORE=sys.argv.pop(1)
+PILOT_PREFIX=[os.environ['PRIMMINER_PILOT_EXE']] if os.environ.get('PRIMMINER_PILOT_EXE') else [sys.executable,str(Path(__file__).resolve().parents[1]/'tools/testnet_pilot.py')]
 FIELDS=['pilot-a',bytes(range(32)).hex(),bytes(range(32,64)).hex(),bytes(range(64,96)).hex(),'00'*32,'00'*32,'00000002','1d00ffff','6553f100']
 EXTRA=bytes.fromhex('11223344')
 
@@ -137,10 +139,10 @@ class Tests(unittest.TestCase):
                         assert self.rfile.read(1)==b''
                     except Exception as e:errors.append(e)
             with socketserver.TCPServer(('127.0.0.1',0),Handler) as pool:
-                pool.timeout=5;thread=threading.Thread(target=pool.handle_request,daemon=True);thread.start()
-                cmd=[sys.executable,str(Path(__file__).resolve().parents[1]/'tools/testnet_pilot.py'),mode,'--host','127.0.0.1','--port',str(pool.server_address[1]),'--transport','tcp','--confirm-testnet']
+                pool.timeout=20;thread=threading.Thread(target=pool.handle_request,daemon=True);thread.start()
+                cmd=PILOT_PREFIX+[mode,'--host','127.0.0.1','--port',str(pool.server_address[1]),'--transport','tcp','--confirm-testnet']
                 if mode=='pilot':cmd+=['--worker',address,'--core',CORE,'--hash-limit','10']
-                r=subprocess.run(cmd,capture_output=True,text=True,timeout=10);thread.join(6)
+                r=subprocess.run(cmd,capture_output=True,text=True,timeout=25);thread.join(6)
                 self.assertFalse(thread.is_alive());self.assertEqual(errors,[]);self.assertEqual(r.returncode,0,r.stderr)
                 result=json.loads(r.stdout)
                 if mode=='probe':self.assertFalse(result['submitted']);self.assertEqual(messages,['mining.subscribe'])

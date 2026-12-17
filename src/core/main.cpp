@@ -14,5 +14,5 @@ int main(int argc,char**argv){try{
   std::cout<<"{\"nonce\":null,\"attempted\":"<<limit<<"}\n";return 0;
  }
  if(argc==3){std::string cmd=argv[1];auto b=zeev::unhex(argv[2]);zeev::Work w{};if(cmd=="node-share")w=zeev::prepare_node_header(b);else if(cmd=="prepared-share"||cmd=="handshake-share"){if(b.size()!=w.size())throw std::invalid_argument("work must be 256 bytes");std::copy(b.begin(),b.end(),w.begin());}else throw std::invalid_argument("unknown command");auto h=zeev::share_hash(w,cmd=="handshake-share"?zeev::WorkFormat::HandshakeMaskHash:zeev::WorkFormat::ZeevPreparedCommit);std::cout<<zeev::hex(h)<<'\n';return 0;}
- std::cout<<"PrimMiner 0.3.3-dev — offline only\nUsage: primminer-cli benchmark | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START]\n";return argc==1?0:2;
+ std::cout<<"PrimMiner 0.4.0-alpha — offline only\nUsage: primminer-cli benchmark | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START]\n";return argc==1?0:2;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

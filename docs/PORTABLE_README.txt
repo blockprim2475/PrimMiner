@@ -1,14 +1,24 @@
-PrimMiner by BlockPrim | 0.3.3-dev | Windows x64
-=================================================
+PrimMiner by BlockPrim | 0.4.0-alpha | Windows x64
+=====================================================
 1. Extract the ENTIRE portable ZIP into a local folder.
-2. Double-click PrimMiner.exe. Keep all DLLs and the platforms folder beside it.
-3. Click Run CPU benchmark. The app shows the measured offline hashrate.
-4. Close PrimMiner when finished. It has no background mining or autostart.
+2. Double-click PrimMiner.exe. Keep all DLLs, diagnostics and platforms folders.
+3. Click Run CPU benchmark to measure offline CPU reference hashrate.
+4. Open Pools for developer-only testnet diagnostics. Obtain the confirmed
+   Stratum hostname, port, transport and share multiplier from your pool operator.
+5. Verify testnet identity, then click Probe pool. It subscribes without
+   authorizing or submitting a share.
+6. For an authorized low-difficulty test, enter your own public testnet payout
+   address, confirm the multiplier and hash budget, reconfirm testnet identity,
+   then click Run one-share pilot. No keys or seed phrases. No auto-retry.
+7. Verify any acceptance independently in the pool operator's testnet records.
 
-This unsigned internal developer build is not a production miner: no live
-mining, GPU, payouts, wallet, Heritage theme import, or installer are included.
-No developer mining fees or subscriptions. Copper Dark is included free.
-Heritage Collection: planned $4.95 USD for the entire direct-download library.
-Refer to VALIDATION.txt for the actual checks run. Do not bypass Windows security
-warnings; if blocked, contact the developer and verify the ZIP's SHA256.
-Do not distribute publicly before license review and signing.
+The probe and pilot are explicit, bounded diagnostic actions, not continuous
+mining. A normal pool target may yield no candidate in this CPU budget.
+No background mining, autostart, GPU/ASIC support or wallet is provided.
+Copper Dark is included free. No developer mining fees or subscriptions.
+Heritage Collection: planned $4.95 USD entire direct-download library.
+Other future premium interfaces: $9.95 each. Theme import is not implemented.
+
+Refer to VALIDATION.txt for actual tests. This is an unsigned internal alpha.
+Do not bypass Windows security warnings. Verify ZIP SHA256 and contact the
+developer if blocked. Do not distribute publicly before license review/signing.
