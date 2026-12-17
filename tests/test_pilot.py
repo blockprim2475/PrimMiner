@@ -54,6 +54,33 @@ class Tests(unittest.TestCase):
         args.confirm_testnet=True;config(args)
         args.host='https://example.com'
         with self.assertRaises(ValueError):config(args)
+    def test_testnet_base58_and_payout_gate(self):
+        # Synthetic fixtures only, deliberately not supplied as user addresses.
+        def b58(version, hash_function=hashlib.sha3_256):
+            raw=bytes([version])+bytes(range(20))
+            raw+=hash_function(hash_function(raw).digest()).digest()[:4]
+            n=int.from_bytes(raw,'big'); out=''
+            alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+            while n:
+                n,rem=divmod(n,58);out=alphabet[rem]+out
+            return out
+        for version in (66,127):
+            address=b58(version)
+            self.assertTrue(valid_worker(address))
+            self.assertTrue(valid_worker(address+'.fixture'))
+            self.assertFalse(valid_worker(address[:-1]+('2' if address[-1]=='1' else '1')))
+            self.assertFalse(valid_worker(b58(version,hashlib.sha256)))
+        for version in (80,142,125):
+            self.assertFalse(valid_worker(b58(version)))
+        args=SimpleNamespace(confirm_testnet=True,confirm_payout=False,host='testpool.zeevcoin.com',port=13037,
+            mode='pilot',worker=b58(66),core=CORE,hash_limit=10,batch=10,multiplier=1)
+        with self.assertRaisesRegex(ValueError,'confirm-payout'):config(args)
+        args.confirm_payout=True;config(args)
+        for port in (13038,13039,13040):
+            args.port=port
+            with self.assertRaisesRegex(ValueError,'CPU listener'):config(args)
+        args.mode='probe';config(args)
+        args.mode='pilot';args.host='127.0.0.1';config(args)
     def session(self,a):
         s=Session(a);s.extra1=EXTRA;s.authorized=True;s.job=Job.parse(FIELDS);s.difficulty=1e-14
         return s
@@ -126,7 +153,7 @@ class Tests(unittest.TestCase):
                         send({'method':'mining.set_difficulty','params':[1e-14],'id':None});send({'method':'mining.notify','params':FIELDS,'id':None})
                         if mode=='probe':
                             assert self.rfile.read(1)==b'';return
-                        q=recv('mining.authorize');assert q['params']==[address,'x'];send({'id':q['id'],'result':True,'error':None})
+                        q=recv('mining.authorize');assert q['params']==[address,''];send({'id':q['id'],'result':True,'error':None})
                         q=recv('mining.submit');worker,jid,extra2,ntime,nonce=q['params'];assert worker==address and jid==FIELDS[0] and ntime==FIELDS[-1]
                         assert len(bytes.fromhex(extra2))==4 and len(nonce)==8
                         # Independent fixture digest, not the client Job implementation.
@@ -141,7 +168,7 @@ class Tests(unittest.TestCase):
             with socketserver.TCPServer(('127.0.0.1',0),Handler) as pool:
                 pool.timeout=20;thread=threading.Thread(target=pool.handle_request,daemon=True);thread.start()
                 cmd=PILOT_PREFIX+[mode,'--host','127.0.0.1','--port',str(pool.server_address[1]),'--transport','tcp','--confirm-testnet']
-                if mode=='pilot':cmd+=['--worker',address,'--core',CORE,'--hash-limit','10']
+                if mode=='pilot':cmd+=['--confirm-payout','--worker',address,'--core',CORE,'--hash-limit','10']
                 r=subprocess.run(cmd,capture_output=True,text=True,timeout=25);thread.join(6)
                 self.assertFalse(thread.is_alive());self.assertEqual(errors,[]);self.assertEqual(r.returncode,0,r.stderr)
                 result=json.loads(r.stdout)

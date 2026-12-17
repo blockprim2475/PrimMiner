@@ -207,13 +207,13 @@ class Session:
         raise ValueError('too many notifications')
 
     def subscribe(self):
-        result = self.call('mining.subscribe',['PrimMiner/0.4.0-alpha'])
+        result = self.call('mining.subscribe',['PrimMiner/0.4.1-alpha'])
         if not isinstance(result,list) or len(result)!=3 or type(result[2]) is not int or result[2]!=4:
             raise ValueError('unsupported subscription result')
         self.extra1 = hx(result[1],4)
 
     def authorize(self, worker):
-        if self.extra1 is None or self.call('mining.authorize',[worker,'x']) is not True:
+        if self.extra1 is None or self.call('mining.authorize',[worker,'']) is not True:
             raise ValueError('authorization failed')
         self.authorized = True
 

@@ -1,14 +1,16 @@
-PrimMiner by BlockPrim | 0.4.0-alpha | Windows x64
+PrimMiner by BlockPrim | 0.4.1-alpha | Windows x64
 =====================================================
 1. Extract the ENTIRE portable ZIP into a local folder.
 2. Double-click PrimMiner.exe. Keep all DLLs, diagnostics and platforms folders.
 3. Click Run CPU benchmark to measure offline CPU reference hashrate.
-4. Open Pools for developer-only testnet diagnostics. Obtain the confirmed
-   Stratum hostname, port, transport and share multiplier from your pool operator.
+4. Open Pools for developer-only testnet diagnostics. The CPU profile is prefilled with
+   testpool.zeevcoin.com:13037, TCP, as on the pool connection page.
+   GPU/ASIC profiles are probe-only. No network action occurs at startup.
 5. Verify testnet identity, then click Probe pool. It subscribes without
    authorizing or submitting a share.
 6. For an authorized low-difficulty test, enter your own public testnet payout
    address, confirm the multiplier and hash budget, reconfirm testnet identity,
+   and independently confirm wallet ownership (payout checkbox),
    then click Run one-share pilot. No keys or seed phrases. No auto-retry.
 7. Verify any acceptance independently in the pool operator's testnet records.
 

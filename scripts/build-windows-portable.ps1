@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $Source = Split-Path -Parent $PSScriptRoot
 $Build = Join-Path $Source 'build-windows-x64'
 $Dist = Join-Path $Source 'dist'
-$Bundle = Join-Path $Dist 'PrimMiner-0.4.0-alpha-Windows-x64-Portable'
+$Bundle = Join-Path $Dist 'PrimMiner-0.4.1-alpha-Windows-x64-Portable'
 $Archive = "$Bundle.zip"
 
 function Invoke-Checked {
@@ -162,7 +162,8 @@ Copy-Item -LiteralPath (Join-Path $Source 'docs\PORTABLE_README.txt') -Destinati
   'Packaged CPU CLI benchmark passed.',
   'Packaged Qt GUI offscreen startup and CPU benchmark passed.',
   'Packaged protocol helper subscribed and submitted one independently checked fixture share on localhost.',
-  'Packaged diagnostic screen verified inactive by default and helper --help launched offline.',
+  'All four published connection presets and a custom CPU preset verified offline; network actions inactive at startup.',
+  'Packaged diagnostic helper --help launched offline; mock-pool authorization used empty password.',
   'No public testnet connection or Windows desktop visual inspection was performed.',
   'Unsigned internal development build; formal distribution license review pending.') |
   Set-Content -LiteralPath (Join-Path $Bundle 'VALIDATION.txt') -Encoding UTF8

@@ -38,7 +38,7 @@ class Pool(socketserver.StreamRequestHandler):
             req=read('mining.subscribe');send({'id':req['id'],'result':[[['mining.set_difficulty','mock'],['mining.notify','mock']],EXTRA1,4],'error':None})
             send({'id':None,'method':'mining.set_difficulty','params':[DIFFICULTY]})
             send({'id':None,'method':'mining.notify','params':FIELDS})
-            req=read('mining.authorize');assert req['params']==['local-fixture.worker','x'];send({'id':req['id'],'result':not self.server.reject_auth,'error':None})
+            req=read('mining.authorize');assert req['params']==['local-fixture.worker',''];send({'id':req['id'],'result':not self.server.reject_auth,'error':None})
             if self.server.reject_auth:return
             req=read('mining.submit');worker,jid,extra2,ntime,nonce=req['params']
             digest=independent_hash(int(nonce,16),extra2)
