@@ -1,8 +1,8 @@
-name: PrimMiner Windows x64 portable (internal dev)
+name: PrimMiner actual Windows UI screenshots (internal)
 "on":
   workflow_dispatch:
   push:
-    branches: [main, testnet-pilot-0.4]
+    branches: [preview-screens-0.4.1]
     paths:
       - ".github/workflows/windows-portable.yml"
 permissions:
@@ -62,12 +62,23 @@ jobs:
           $Qt = Join-Path $env:RUNNER_TEMP 'qt\6.8.3\msvc2022_64'
           if (-not (Test-Path "$Qt\bin\windeployqt.exe")) { throw "Qt kit missing: $Qt" }
           & .\scripts\build-windows-portable.ps1 -QtRoot $Qt -VcpkgRoot $env:VCPKG_INSTALLATION_ROOT
-      - name: Upload portable ZIP and SHA256 (not a public release)
+      - name: Capture actual Qt dashboard and Pools screens
+        shell: pwsh
+        run: |
+          $Bundle = Join-Path $env:GITHUB_WORKSPACE 'dist\PrimMiner-0.4.1-alpha-Windows-x64-Portable'
+          $Capture = Join-Path $env:GITHUB_WORKSPACE 'captures'
+          New-Item -ItemType Directory -Path $Capture -Force | Out-Null
+          $env:QT_SCALE_FACTOR = '1'
+          $Process = Start-Process -FilePath (Join-Path $Bundle 'PrimMiner.exe') -ArgumentList '--capture-screenshots','.','-platform','offscreen' -WorkingDirectory $Capture -PassThru
+          if (-not $Process.WaitForExit(50000)) { $Process.Kill(); throw 'Screenshot capture timed out' }
+          if ($Process.ExitCode -ne 0) { throw "Screenshot capture failed ($($Process.ExitCode))" }
+          foreach ($Name in 'PrimMiner-0.4.1-alpha-Mining-Dashboard.png','PrimMiner-0.4.1-alpha-Pools.png') {
+            if (-not (Test-Path -LiteralPath (Join-Path $Capture $Name))) { throw "Missing capture: $Name" }
+          }
+      - name: Upload actual application screenshots (not a release)
         uses: actions/upload-artifact@v4
         with:
-          name: PrimMiner-0.4.1-alpha-Windows-x64-Portable
-          path: |
-            dist/PrimMiner-0.4.1-alpha-Windows-x64-Portable.zip
-            dist/PrimMiner-0.4.1-alpha-Windows-x64-Portable.zip.sha256
+          name: PrimMiner-0.4.1-alpha-Actual-Windows-Screens
+          path: captures/*.png
           if-no-files-found: error
           retention-days: 14

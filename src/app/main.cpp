@@ -26,7 +26,7 @@ protected:
  }
 };
 class Window final : public QWidget {
- QLabel *rate,*average,*state,*systemRate;QPushButton* run;Chart* chart;QStackedWidget* pages;PilotPage* pilotPage;QFutureWatcher<zeev::Benchmark> watcher;bool light=false;bool smokeTest=false;
+ QLabel *rate,*average,*state,*systemRate;QPushButton* run;Chart* chart;QStackedWidget* pages;QTabBar* nav;PilotPage* pilotPage;QFutureWatcher<zeev::Benchmark> watcher;bool light=false;bool smokeTest=false;
  static QLabel* label(const QString& s,const char* role=nullptr){auto* l=new QLabel(s);if(role)l->setObjectName(role);l->setWordWrap(true);return l;}
  static QFrame* panel(){auto* f=new QFrame;f->setObjectName("panel");return f;}
  QFrame* info(const QString& title,const QString& value,QLabel** out=nullptr){auto* f=panel();auto* l=new QVBoxLayout(f);l->setContentsMargins(20,16,20,16);l->addWidget(label(title,"section"));auto* v=label(value,"value");l->addWidget(v);if(out)*out=v;return f;}
@@ -37,7 +37,7 @@ class Window final : public QWidget {
 public:
  explicit Window(bool smoke=false,bool pilotSmoke=false):smokeTest(smoke){setWindowTitle("PrimMiner — Development 0.4.1-alpha");resize(1240,760);setMinimumSize(900,600);
  auto* root=new QVBoxLayout(this);root->setContentsMargins(38,24,38,20);root->setSpacing(20);
- auto* header=new QHBoxLayout;auto* brand=new QVBoxLayout;brand->setSpacing(1);brand->addWidget(label("PrimMiner","wordmark"));brand->addWidget(label("by BlockPrim","publisher"));header->addLayout(brand);header->addStretch();auto* nav=new QTabBar;for(auto t:{"Mining","Hardware","Pools","Wallet","Settings"})nav->addTab(t);nav->setExpanding(false);header->addWidget(nav);header->addStretch();state=label("● Offline mode","muted");header->addWidget(state);root->addLayout(header);
+ auto* header=new QHBoxLayout;auto* brand=new QVBoxLayout;brand->setSpacing(1);brand->addWidget(label("PrimMiner","wordmark"));brand->addWidget(label("by BlockPrim","publisher"));header->addLayout(brand);header->addStretch();nav=new QTabBar;for(auto t:{"Mining","Hardware","Pools","Wallet","Settings"})nav->addTab(t);nav->setExpanding(false);header->addWidget(nav);header->addStretch();state=label("● Offline mode","muted");header->addWidget(state);root->addLayout(header);
  pages=new QStackedWidget;root->addWidget(pages,1);auto* mining=new QWidget;auto* ml=new QVBoxLayout(mining);ml->setContentsMargins(0,0,0,0);ml->setSpacing(15);ml->addWidget(label("MINING DASHBOARD","muted"));ml->addWidget(label("ZEEV benchmark","hero"));ml->addWidget(label("DEVELOPMENT BUILD  •  BENCHMARK AND EXPLICIT TESTNET DIAGNOSTICS","muted"));
  auto* body=new QHBoxLayout;auto* left=new QVBoxLayout;auto* numbers=new QHBoxLayout;auto* mainMetric=new QVBoxLayout;rate=label("— H/s","rate");mainMetric->addWidget(rate);mainMetric->addWidget(label("MEASURED CPU HASHRATE","muted"));numbers->addLayout(mainMetric,3);for(auto t:{"Accepted shares","Rejected shares","Acceptance rate"}){auto* m=new QVBoxLayout;m->addWidget(label(t,"muted"));m->addWidget(label("—","value"));numbers->addLayout(m,1);}left->addLayout(numbers);auto* f=panel();auto* cl=new QVBoxLayout(f);cl->setContentsMargins(20,15,20,15);auto* ch=new QHBoxLayout;ch->addWidget(label("Hashrate  ·  Benchmark samples","section"));ch->addStretch();average=label("Average —","muted");ch->addWidget(average);cl->addLayout(ch);chart=new Chart;cl->addWidget(chart,1);left->addWidget(f,1);body->addLayout(left,3);
  auto* right=new QVBoxLayout;right->addWidget(info("System","CPU  ·  Not measured\nGPU  ·  Not enabled",&systemRate));right->addWidget(info("Pool","Not connected\nPilot in Pools tab"));right->addWidget(info("Rewards","— ZEEV\nOffline work earns no coins"));right->addStretch();body->addLayout(right,1);ml->addLayout(body,1);
@@ -50,7 +50,32 @@ public:
  connect(nav,&QTabBar::currentChanged,pages,&QStackedWidget::setCurrentIndex);
  connect(run,&QPushButton::clicked,this,[this]{run->setEnabled(false);run->setText("Benchmark running…");state->setText("● Local benchmark");watcher.setFuture(QtConcurrent::run([]{return zeev::benchmark();}));});
  connect(&watcher,&QFutureWatcher<zeev::Benchmark>::finished,this,[this]{bool ok=false;try{auto b=watcher.result();ok=b.hashes>0&&std::isfinite(b.hashes_per_second)&&b.hashes_per_second>0&&!b.samples.empty();QString s=QString::number(b.hashes_per_second/1000,'f',1)+" kH/s";rate->setText(s);average->setText("Average "+s);systemRate->setText("CPU  ·  "+s+"\nGPU  ·  Not enabled");chart->setSamples(std::move(b.samples));state->setText("● Offline mode");}catch(...){state->setText("Benchmark failed");}run->setText("Run CPU benchmark");run->setEnabled(true);if(smokeTest)QTimer::singleShot(0,this,[ok]{QCoreApplication::exit(ok?0:1);});});style();if(smokeTest){QTimer::singleShot(0,run,&QPushButton::click);QTimer::singleShot(30000,this,[]{QCoreApplication::exit(2);});}if(pilotSmoke){QTimer::singleShot(0,this,[this]{QCoreApplication::exit(pilotPage->smokeCheck()?0:1);});}}
+ // Internal CI screenshot only: capture the actual shown Qt widget after a
+ // genuine offline reference benchmark, then the real testnet Pools panel.
+ void captureScreens(const QString& outputDir){
+  resize(1440,900);
+  if(!QDir().mkpath(outputDir)){QCoreApplication::exit(3);return;}
+  connect(&watcher,&QFutureWatcher<zeev::Benchmark>::finished,this,[this,outputDir]{
+   QTimer::singleShot(150,this,[this,outputDir]{
+    if(state->text()!="● Offline mode"||rate->text().startsWith("—")){
+     QCoreApplication::exit(4);return;
+    }
+    if(!grab().save(QDir(outputDir).filePath("PrimMiner-0.4.1-alpha-Mining-Dashboard.png"))){
+     QCoreApplication::exit(5);return;
+    }
+    nav->setCurrentIndex(2);
+    QTimer::singleShot(150,this,[this,outputDir]{
+     if(pages->currentIndex()!=2||pilotPage->busy()){QCoreApplication::exit(6);return;}
+     const bool saved=grab().save(QDir(outputDir).filePath("PrimMiner-0.4.1-alpha-Pools.png"));
+     QCoreApplication::exit(saved?0:7);
+    });
+   });
+  });
+  QTimer::singleShot(150,run,&QPushButton::click);
+  QTimer::singleShot(40000,this,[]{QCoreApplication::exit(8);});
+ }
+
 protected:
  void closeEvent(QCloseEvent* event)override{if(pilotPage->busy()){QMessageBox::information(this,"Diagnostic running","Wait for the bounded diagnostic response before closing to avoid an ambiguous submission.");event->ignore();}else QWidget::closeEvent(event);}
 };
-int main(int argc,char** argv){QApplication app(argc,argv);QApplication::setApplicationName("PrimMiner");QApplication::setOrganizationName("BlockPrim");QApplication::setApplicationVersion("0.4.1-alpha");Window w(app.arguments().contains("--smoke-test"),app.arguments().contains("--testnet-ui-smoke-test"));w.show();return app.exec();}
+int main(int argc,char** argv){QApplication app(argc,argv);QApplication::setApplicationName("PrimMiner");QApplication::setOrganizationName("BlockPrim");QApplication::setApplicationVersion("0.4.1-alpha");Window w(app.arguments().contains("--smoke-test"),app.arguments().contains("--testnet-ui-smoke-test"));w.show();const auto args=app.arguments();int capture=args.indexOf("--capture-screenshots");if(capture>=0){if(capture+1>=args.size())return 3;w.captureScreens(args.at(capture+1));}return app.exec();}
