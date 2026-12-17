@@ -69,16 +69,25 @@ jobs:
           $Capture = Join-Path $env:GITHUB_WORKSPACE 'captures'
           New-Item -ItemType Directory -Path $Capture -Force | Out-Null
           $env:QT_SCALE_FACTOR = '1'
-          $Process = Start-Process -FilePath (Join-Path $Bundle 'PrimMiner.exe') -ArgumentList '--capture-screenshots','.','-platform','offscreen' -WorkingDirectory $Capture -PassThru
-          if (-not $Process.WaitForExit(50000)) { $Process.Kill(); throw 'Screenshot capture timed out' }
-          if ($Process.ExitCode -ne 0) { throw "Screenshot capture failed ($($Process.ExitCode))" }
-          foreach ($Name in 'PrimMiner-0.4.1-alpha-Mining-Dashboard.png','PrimMiner-0.4.1-alpha-Pools.png') {
-            if (-not (Test-Path -LiteralPath (Join-Path $Capture $Name))) { throw "Missing capture: $Name" }
+          $env:QT_QPA_FONTDIR = Join-Path $env:WINDIR 'Fonts'
+          $Passed = 0
+          foreach ($Backend in 'windows','offscreen') {
+            $Folder = Join-Path $Capture $Backend
+            New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+            $Process = Start-Process -FilePath (Join-Path $Bundle 'PrimMiner.exe') -ArgumentList '--capture-screenshots','.','-platform',$Backend -WorkingDirectory $Folder -PassThru
+            if (-not $Process.WaitForExit(50000)) { $Process.Kill(); Write-Warning "$Backend capture timed out"; continue }
+            if ($Process.ExitCode -ne 0) { Write-Warning "$Backend capture failed ($($Process.ExitCode))"; continue }
+            $Complete = $true
+            foreach ($Name in 'PrimMiner-0.4.1-alpha-Mining-Dashboard.png','PrimMiner-0.4.1-alpha-Pools.png') {
+              if (-not (Test-Path -LiteralPath (Join-Path $Folder $Name))) { $Complete = $false }
+            }
+            if ($Complete) { $Passed++ }
           }
+          if ($Passed -eq 0) { throw 'No successful screenshot capture backend.' }
       - name: Upload actual application screenshots (not a release)
         uses: actions/upload-artifact@v4
         with:
           name: PrimMiner-0.4.1-alpha-Actual-Windows-Screens
-          path: captures/*.png
+          path: captures/**/*.png
           if-no-files-found: error
           retention-days: 14

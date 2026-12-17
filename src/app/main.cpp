@@ -78,4 +78,23 @@ public:
 protected:
  void closeEvent(QCloseEvent* event)override{if(pilotPage->busy()){QMessageBox::information(this,"Diagnostic running","Wait for the bounded diagnostic response before closing to avoid an ambiguous submission.");event->ignore();}else QWidget::closeEvent(event);}
 };
-int main(int argc,char** argv){QApplication app(argc,argv);QApplication::setApplicationName("PrimMiner");QApplication::setOrganizationName("BlockPrim");QApplication::setApplicationVersion("0.4.1-alpha");Window w(app.arguments().contains("--smoke-test"),app.arguments().contains("--testnet-ui-smoke-test"));w.show();const auto args=app.arguments();int capture=args.indexOf("--capture-screenshots");if(capture>=0){if(capture+1>=args.size())return 3;w.captureScreens(args.at(capture+1));}return app.exec();}
+int main(int argc,char** argv){
+ QApplication app(argc,argv);
+ QApplication::setApplicationName("PrimMiner");QApplication::setOrganizationName("BlockPrim");QApplication::setApplicationVersion("0.4.1-alpha");
+ const auto args=app.arguments();int capture=args.indexOf("--capture-screenshots");
+ if(capture>=0){
+#ifdef Q_OS_WIN
+  // Some offscreen Windows QPA runs don't discover desktop fonts. Register
+  // the actual Segoe UI files for capture only; the app design is unchanged.
+  const QDir fonts(QDir(qEnvironmentVariable("WINDIR","C:/Windows")).filePath("Fonts"));
+  for(const auto& name:{"segoeui.ttf","segoeuib.ttf","seguisb.ttf","seguiemj.ttf","arial.ttf"})
+   if(QFileInfo::exists(fonts.filePath(name)))QFontDatabase::addApplicationFont(fonts.filePath(name));
+#endif
+  QFont f("Segoe UI",12);app.setFont(f);
+  QFontMetrics fm(f);
+  if(!fm.inFont(QChar('A'))||!fm.inFont(QChar('0')))return 9;
+ }
+ Window w(args.contains("--smoke-test"),args.contains("--testnet-ui-smoke-test"));w.show();
+ if(capture>=0){if(capture+1>=args.size())return 3;w.captureScreens(args.at(capture+1));}
+ return app.exec();
+}
