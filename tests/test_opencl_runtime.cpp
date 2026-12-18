@@ -15,7 +15,7 @@ int main(){
     if(!(b.state==primminer::GpuSelfcheckResult::State::Passed&&b.verified_hashes==68&&
       b.verified_benchmark_hashes==primminer::gpu_benchmark_hashes&&std::isfinite(b.dispatch_read_seconds)&&
       b.dispatch_read_seconds>0&&b.benchmark_wall_seconds>=b.dispatch_read_seconds))return 1;
-    for(unsigned requested:{1u,2u,4u}){
+    for(unsigned requested:{1u,2u,4u,8u}){
         auto p=primminer::detail::opencl_cpu_persistent_fixture(requested);
         std::cout<<"Fixed persistent-buffer CPU OpenCL fixture: "<<p.device<<"\n"<<p.message
                  <<"\nRequested/effective verification workers: "<<requested<<"/"<<p.monitored_verification_workers
@@ -26,6 +26,7 @@ int main(){
         if(!(p.state==primminer::GpuSelfcheckResult::State::Passed&&p.verified_hashes==68&&
           p.verified_monitored_hashes==7807&&p.monitored_batches==5&&p.monitored_largest_batch==4096&&
           p.monitored_requested_workers==requested&&
+          p.monitored_hash_cap==primminer::gpu_monitor_standard_hashes&&
           p.monitored_verification_workers==std::min(requested,std::max(1u,std::thread::hardware_concurrency()))&&
           p.monitored_dispatch_read_seconds>0&&p.monitored_cpu_verify_seconds>0&&
           p.monitored_seconds>=p.monitored_dispatch_read_seconds+p.monitored_cpu_verify_seconds))return 1;

@@ -15,7 +15,11 @@ struct GpuTelemetry {
     std::optional<unsigned> temperature, utilization, memory_utilization, fan, power_mw;
 };
 inline constexpr unsigned gpu_stop_temperature=75;
-inline constexpr unsigned gpu_monitor_max_hashes=1048576;
+inline constexpr unsigned gpu_monitor_standard_hashes=1048576;
+inline constexpr unsigned gpu_monitor_extended_hashes=4194304;
+inline constexpr bool valid_gpu_monitor_hash_cap(unsigned cap){
+    return cap==gpu_monitor_standard_hashes||cap==gpu_monitor_extended_hashes;
+}
 inline constexpr unsigned gpu_monitor_max_seconds=10;
 std::string pci_id(const std::array<std::uint32_t,4>& p);
 std::string uuid_id(const std::array<unsigned char,16>& u);

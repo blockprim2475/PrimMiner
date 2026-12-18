@@ -98,12 +98,16 @@ GpuIdentity identity(Info info,ClDevice d){
     // Do not guess a domain or trust enumeration order when KHR identifiers are absent.
     return id;
 }
-GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigned seconds=0,unsigned intensity=0,MonitorProgress progress={},bool persistent_fixture=false,unsigned verification_workers=1){
+GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigned seconds=0,unsigned intensity=0,MonitorProgress progress={},bool persistent_fixture=false,unsigned verification_workers=1,unsigned hash_cap=gpu_monitor_standard_hashes){
     GpuSelfcheckResult out;
     if(index<1||index>64){out.state=GpuSelfcheckResult::State::Failed;out.message="Device index must be 1..64";return out;}
     // The CPU-only fixture exercises a fixed test sequence, never the monitored GPU loop.
     if(!valid_verifier_workers(verification_workers)){
-        out.state=GpuSelfcheckResult::State::Failed;out.message="CPU verification workers must be 1, 2 or 4";return out;
+        out.state=GpuSelfcheckResult::State::Failed;out.message="CPU verification workers must be 1, 2, 4 or 8";return out;
+    }
+    if(!valid_gpu_monitor_hash_cap(hash_cap)||
+       (persistent_fixture&&hash_cap!=gpu_monitor_standard_hashes)){
+        out.state=GpuSelfcheckResult::State::Failed;out.message="Invalid diagnostic hash cap";return out;
     }
     if(persistent_fixture&&(device_type!=cl_cpu||seconds||benchmark)){
         out.state=GpuSelfcheckResult::State::Failed;out.message="Invalid persistent test mode";return out;
@@ -233,12 +237,14 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
             GpuDigestVerifier verifier(verification_workers);
             out.monitored_requested_workers=verification_workers;
             out.monitored_verification_workers=verifier.workers();
+            out.monitored_hash_cap=hash_cap;
+            out.monitored_requested_seconds=seconds;
             thermal_check();
             out.persistent_setup_seconds=std::chrono::duration<double>(clock::now()-setup_started).count();
             auto persistent_batch=[&](ClUInt start,std::size_t count){
                 if(count<1||count>gpu_monitor_batch_max||
                    std::uint64_t(start)+count>std::uint64_t(std::numeric_limits<ClUInt>::max())+1||
-                   count>gpu_monitor_max_hashes-out.verified_monitored_hashes)
+                   count>hash_cap-out.verified_monitored_hashes)
                     throw std::runtime_error("Invalid persistent diagnostic batch");
                 check(set_arg(kernel.value,1,sizeof(start),&start),"Persistent nonce argument");
                 thermal_check();
@@ -278,16 +284,16 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
                     if(!blocked.empty())throw std::runtime_error(blocked);
                     if(progress)progress(out.verified_monitored_hashes,std::chrono::duration<double>(clock::now()-begun).count(),s);
                 };
-                while(clock::now()<deadline&&out.verified_monitored_hashes<gpu_monitor_max_hashes){
+                while(clock::now()<deadline&&out.verified_monitored_hashes<hash_cap){
                     if(clock::now()>=next_sample){publish();next_sample=clock::now()+std::chrono::milliseconds(250);}
                     if(clock::now()>=deadline)break;
-                    const auto count=policy.next(gpu_monitor_max_hashes-out.verified_monitored_hashes);
+                    const auto count=policy.next(hash_cap-out.verified_monitored_hashes);
                     const auto latency=persistent_batch(0x01000000u+out.verified_monitored_hashes,count);
                     policy.observe(latency);
                     if(policy.pause_ms())std::this_thread::sleep_for(std::chrono::milliseconds(policy.pause_ms()));
                 }
                 thermal_check();publish();
-                out.monitored_hash_cap_reached=out.verified_monitored_hashes==gpu_monitor_max_hashes;
+                out.monitored_hash_cap_reached=out.verified_monitored_hashes==hash_cap;
             }
             out.monitored_seconds=std::chrono::duration<double>(clock::now()-begun).count();
             if(out.verified_monitored_hashes==0||out.monitored_batches==0||
@@ -320,10 +326,11 @@ GpuTelemetryReport gpu_telemetry(unsigned index){
     }catch(const std::exception& e){out.message=e.what();}
     return out;
 }
-GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned intensity,MonitorProgress progress,unsigned verification_workers){
+GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned intensity,MonitorProgress progress,unsigned verification_workers,unsigned hash_cap){
     if(seconds<1||seconds>gpu_monitor_max_seconds||intensity<1||intensity>3){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="Duration must be 1..10 seconds and intensity 1..3.";return r;}
-    if(!valid_verifier_workers(verification_workers)){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="CPU verification workers must be 1, 2 or 4.";return r;}
-    return run(cl_gpu,index,false,seconds,intensity,std::move(progress),false,verification_workers);
+    if(!valid_verifier_workers(verification_workers)){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="CPU verification workers must be 1, 2, 4 or 8.";return r;}
+    if(!valid_gpu_monitor_hash_cap(hash_cap)){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="Hash cap must be 1048576 (standard) or 4194304 (extended).";return r;}
+    return run(cl_gpu,index,false,seconds,intensity,std::move(progress),false,verification_workers,hash_cap);
 }
 GpuSelfcheckResult detail::opencl_cpu_fixture(){return run(cl_cpu,1,false);}
 GpuSelfcheckResult detail::opencl_cpu_benchmark_fixture(){return run(cl_cpu,1,true);}
