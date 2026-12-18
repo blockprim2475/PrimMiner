@@ -4,7 +4,8 @@
 #include <span>
 
 namespace primminer {
-inline constexpr bool valid_verifier_workers(unsigned n){return n==1||n==2||n==4;}
+inline constexpr unsigned gpu_verifier_max_workers=8;
+inline constexpr bool valid_verifier_workers(unsigned n){return n==1||n==2||n==4||n==gpu_verifier_max_workers;}
 
 // A bounded CPU reference comparator. With multiple workers, reuse a small pool
 // across batches. One worker preserves the serial calling-thread reference path.
