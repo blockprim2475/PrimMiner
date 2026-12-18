@@ -1,10 +1,12 @@
 #include "pow.hpp"
+#include "hardware.hpp"
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
 #include <charconv>
 #include <limits>
 int main(int argc,char**argv){try{
+ if(argc==2&&std::string(argv[1])=="gpu-inventory"){std::cout<<primminer::format_gpu_inventory(primminer::discover_opencl_gpus());return 0;}
  if(argc==2&&std::string(argv[1])=="benchmark"){auto b=zeev::benchmark();std::cout<<"Offline CPU benchmark: "<<b.hashes_per_second<<" H/s ("<<b.hashes<<" hashes); no rewards or network traffic\n";return 0;}
  if(argc==5&&std::string(argv[1])=="cpu-test"){
   auto parse=[](const char* arg){std::uint32_t n=0;std::string v=arg;auto [end,ec]=std::from_chars(v.data(),v.data()+v.size(),n);if(ec!=std::errc{}||end!=v.data()+v.size())throw std::invalid_argument("invalid integer argument");return n;};
@@ -35,5 +37,5 @@ int main(int argc,char**argv){try{
   std::cout<<"{\"nonce\":null,\"attempted\":"<<limit<<"}\n";return 0;
  }
  if(argc==3){std::string cmd=argv[1];auto b=zeev::unhex(argv[2]);zeev::Work w{};if(cmd=="node-share")w=zeev::prepare_node_header(b);else if(cmd=="prepared-share"||cmd=="handshake-share"){if(b.size()!=w.size())throw std::invalid_argument("work must be 256 bytes");std::copy(b.begin(),b.end(),w.begin());}else throw std::invalid_argument("unknown command");auto h=zeev::share_hash(w,cmd=="handshake-share"?zeev::WorkFormat::HandshakeMaskHash:zeev::WorkFormat::ZeevPreparedCommit);std::cout<<zeev::hex(h)<<'\n';return 0;}
- std::cout<<"PrimMiner 0.4.2-alpha — offline only\nUsage: primminer-cli benchmark | cpu-test SECONDS WORKERS MAX_HASHES | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START] | scan-node-parallel HEX TARGET LIMIT START WORKERS\n";return argc==1?0:2;
+ std::cout<<"PrimMiner 0.4.3-alpha — offline only\nUsage: primminer-cli gpu-inventory | benchmark | cpu-test SECONDS WORKERS MAX_HASHES | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START] | scan-node-parallel HEX TARGET LIMIT START WORKERS\n";return argc==1?0:2;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

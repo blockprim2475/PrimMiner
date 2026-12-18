@@ -1,6 +1,6 @@
-# PrimMiner 0.4.2-alpha — Parallel CPU Lab
+# PrimMiner 0.4.3-alpha — Local Hardware & CPU Lab
 
-Published identity: **PrimMiner by BlockPrim**. Builds on the validated 0.4.1-alpha testnet diagnostics and parallel CPU reference engine. The desktop now supports deliberate, bounded offline CPU sessions, selectable worker count and duration, Start/Stop and measured hashrate. The pool pilot is unchanged except for its version identifier. Live continuous mining, GPU/ASIC engines and payout verification remain pending. See [CPU session details](docs/CPU_SESSION_0.4.2.md) and [profile and pilot gates](docs/TESTNET_PILOT_0.4.1.md).
+Published identity: **PrimMiner by BlockPrim**. Builds on the validated 0.4.2-alpha parallel CPU desktop session and explicit testnet diagnostics. The Hardware page adds local host CPU utilization and optional, read-only OpenCL GPU inventory. GPU hashing, continuous live mining and verified payouts remain pending. See [local hardware notes](docs/LOCAL_HARDWARE_0.4.3.md), [CPU session details](docs/CPU_SESSION_0.4.2.md), and [profile and pilot gates](docs/TESTNET_PILOT_0.4.1.md).
 
 ## Product direction
 
@@ -8,6 +8,7 @@ Published identity: **PrimMiner by BlockPrim**. Builds on the validated 0.4.1-al
 - The publisher identity in this development source is BlockPrim; this is not a published software release.
 
 - Windows, macOS and Linux are equal development targets.
+- PrimMiner is the standalone consumer application for one local computer, including future multiple local devices. Fleet management is a separate planned commercial product, PrimMiner Fleet. There is no remote discovery, control, fleet licensing or warehouse management in PrimMiner.
 - PrimMiner Community Edition by BlockPrim is free, intended to be open source, with no developer mining fee, hidden mining, ads, subscriptions or paid mining functionality.
 - The approved Copper Dark design is the sole standard interface. The updated dashboard design preview is delivered separately; its mining figures are illustrative and not test measurements.
 - The optional Heritage Collection is one $4.95 USD purchase for the entire library, direct download. Other future premium interfaces are $9.95 each; no recurring charges or functional restrictions. Theme import, visual assets and storefront are future work. Copper Light is no longer offered in the Settings selector.
@@ -23,7 +24,7 @@ cmake --build build-core --config Release
 ctest --test-dir build-core -C Release --output-on-failure
 ```
 
-`build-core/primminer-cli benchmark` runs a bounded, CPU-only offline benchmark. On Windows multi-config generators the executable is `build-core/Release/primminer-cli.exe`. This does not submit shares or earn coins. For a bounded parallel test: `primminer-cli cpu-test 1 2 10000` (seconds, workers, maximum hashes). Other offline commands: `prepared-share HEX`, `handshake-share HEX`, `node-share HEX`, `scan-node HEX TARGET LIMIT [START]`. `scan-node` handles up to 50,000 hashes per invocation and rejects wraparound.
+`build-core/primminer-cli benchmark` runs a bounded, CPU-only offline benchmark. On Windows multi-config generators the executable is `build-core/Release/primminer-cli.exe`. This does not submit shares or earn coins. For a bounded parallel test: `primminer-cli cpu-test 1 2 10000` (seconds, workers, maximum hashes). Read-only local GPU inventory: `primminer-cli gpu-inventory`. Other offline commands: `prepared-share HEX`, `handshake-share HEX`, `node-share HEX`, `scan-node HEX TARGET LIMIT [START]`. `scan-node` handles up to 50,000 hashes per invocation and rejects wraparound.
 
 ## 2. Testnet diagnostic (developer-only)
 

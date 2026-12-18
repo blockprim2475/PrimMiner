@@ -1,5 +1,6 @@
 #include "pow.hpp"
 #include "pilot_page.hpp"
+#include "hardware_page.hpp"
 #include <QtWidgets>
 #include <QCloseEvent>
 #include <QtConcurrent/QtConcurrentRun>
@@ -38,6 +39,16 @@ class Window final : public QWidget {
  std::vector<double> sessionSamples;
  std::uint32_t lastHashes=0; qint64 lastMs=0;
  bool benchmarkActive=false,closeAfterWork=false,sessionSmoke=false,smokeStopIssued=false;
+ HardwarePage* hardwarePage; QLabel* cpuLoad;
+ QTimer hardwareTimer; std::optional<primminer::CpuTicks> lastCpu;
+ void sampleHardware(){
+    auto current=primminer::read_cpu_ticks();
+    auto percent=current&&lastCpu?primminer::cpu_busy_percent(*lastCpu,*current):std::nullopt;
+    lastCpu=current;
+    cpuLoad->setText(percent?QString("Host CPU load: %1%").arg(*percent,0,'f',1):QString("Host CPU load: —"));
+    hardwarePage->setCpuLoad(percent);
+ }
+
  static QString displayRate(double value){return QString::number(value/1000,'f',1)+" kH/s";}
  bool localBusy() const {return benchmarkActive||bool(activeSession);}
  void refreshControls(){
@@ -114,12 +125,13 @@ class Window final : public QWidget {
  chart->setLight(false);}
  QWidget* simplePage(const QString& heading,const QString& body){auto* w=new QWidget;auto* l=new QVBoxLayout(w);l->setContentsMargins(24,30,24,30);l->addWidget(label(heading,"hero"));l->addWidget(label(body,"muted"));l->addStretch();return w;}
 public:
- explicit Window(bool smoke=false,bool pilotSmoke=false,bool cpuSmoke=false):smokeTest(smoke),sessionSmoke(cpuSmoke){setWindowTitle("PrimMiner — Development 0.4.2-alpha");resize(1280,800);setMinimumSize(950,680);
+ explicit Window(bool smoke=false,bool pilotSmoke=false,bool cpuSmoke=false,bool hardwareSmoke=false):smokeTest(smoke),sessionSmoke(cpuSmoke){setWindowTitle("PrimMiner — Development 0.4.3-alpha");resize(1280,800);setMinimumSize(950,680);
  auto* root=new QVBoxLayout(this);root->setContentsMargins(38,24,38,20);root->setSpacing(20);
  auto* header=new QHBoxLayout;auto* brand=new QVBoxLayout;brand->setSpacing(1);brand->addWidget(label("PrimMiner","wordmark"));brand->addWidget(label("by BlockPrim","publisher"));header->addLayout(brand);header->addStretch();auto* nav=new QTabBar;for(auto t:{"Mining","Hardware","Pools","Wallet","Settings"})nav->addTab(t);nav->setExpanding(false);header->addWidget(nav);header->addStretch();state=label("● Offline mode","muted");header->addWidget(state);root->addLayout(header);
  pages=new QStackedWidget;root->addWidget(pages,1);auto* mining=new QWidget;auto* ml=new QVBoxLayout(mining);ml->setContentsMargins(0,0,0,0);ml->setSpacing(15);ml->addWidget(label("MINING DASHBOARD","muted"));ml->addWidget(label("CPU mining lab","hero"));ml->addWidget(label("OFFLINE CPU WORKLOAD  •  NO SHARES OR REWARDS","muted"));
  auto* body=new QHBoxLayout;auto* left=new QVBoxLayout;auto* numbers=new QHBoxLayout;auto* mainMetric=new QVBoxLayout;rate=label("— H/s","rate");mainMetric->addWidget(rate);mainMetric->addWidget(label("MEASURED CPU HASHRATE","muted"));numbers->addLayout(mainMetric,3);for(auto t:{"Accepted shares","Rejected shares","Acceptance rate"}){auto* m=new QVBoxLayout;m->addWidget(label(t,"muted"));m->addWidget(label("—","value"));numbers->addLayout(m,1);}left->addLayout(numbers);auto* f=panel();auto* cl=new QVBoxLayout(f);cl->setContentsMargins(20,15,20,15);auto* ch=new QHBoxLayout;ch->addWidget(label("Hashrate  ·  Measured samples","section"));ch->addStretch();average=label("Average —","muted");ch->addWidget(average);cl->addLayout(ch);chart=new Chart;cl->addWidget(chart,1);left->addWidget(f,1);body->addLayout(left,3);
- auto* right=new QVBoxLayout;right->addWidget(info("System","CPU  ·  Not measured\nGPU  ·  Not enabled",&systemRate));right->addWidget(info("Pool","Not connected\nPilot in Pools tab"));right->addWidget(info("Rewards","— ZEEV\nOffline work earns no coins"));right->addStretch();body->addLayout(right,1);ml->addLayout(body,1);
+ auto* right=new QVBoxLayout;auto* systemPanel=info("System","CPU  ·  Not measured\nGPU  ·  Not enabled",&systemRate);
+ cpuLoad=label("Host CPU load: —","muted");systemPanel->layout()->addWidget(cpuLoad);right->addWidget(systemPanel);right->addWidget(info("Pool","Not connected\nPilot in Pools tab"));right->addWidget(info("Rewards","— ZEEV\nOffline work earns no coins"));right->addStretch();body->addLayout(right,1);ml->addLayout(body,1);
  auto* config=panel();auto* configLayout=new QVBoxLayout(config);configLayout->setContentsMargins(16,10,16,10);
  auto* controls=new QHBoxLayout;
  controls->addWidget(label("CPU workers","muted"));workerCount=new QSpinBox;
@@ -132,11 +144,11 @@ public:
  auto* detailRow=new QHBoxLayout;sessionDetails=label("Ready  ·  25 million hash safety limit","muted");detailRow->addWidget(sessionDetails);
  detailRow->addStretch();detailRow->addWidget(label("Live mining unavailable","muted"));
  configLayout->addLayout(detailRow);ml->addWidget(config);pages->addWidget(mining);
- pages->addWidget(simplePage("Hardware",QString("Detected CPU architecture: %1\nLogical threads reported: %2\nBounded offline parallel CPU test available. CUDA, OpenCL, Metal and ASIC integrations are not yet implemented.").arg(QSysInfo::currentCpuArchitecture()).arg(QThread::idealThreadCount())));
+ hardwarePage=new HardwarePage;pages->addWidget(hardwarePage);
  pilotPage=new PilotPage;auto* pilotScroll=new QScrollArea;pilotScroll->setWidgetResizable(true);pilotScroll->setFrameShape(QFrame::NoFrame);pilotScroll->setWidget(pilotPage);pages->addWidget(pilotScroll);
  pages->addWidget(simplePage("Wallet","A public testnet payout address can be entered in Pools for an explicit pilot. PrimMiner is not a wallet and does not store or need private keys."));
  auto* settings=simplePage("Settings","PrimMiner by BlockPrim");auto* sl=qobject_cast<QVBoxLayout*>(settings->layout());sl->insertWidget(2,label("PrimMiner Community Edition  ·  Free","section"));sl->insertWidget(3,label("Copper Dark included. All mining functionality is free; no developer mining fees or subscriptions.","muted"));sl->insertWidget(4,label("Heritage Collection  ·  $4.95 USD","section"));sl->insertWidget(5,label("One purchase for the entire nostalgic interface library, available by direct download. Theme import and the storefront are planned.","muted"));pages->addWidget(settings);
- auto* footer=new QHBoxLayout;footer->addWidget(label("PrimMiner 0.4.2-alpha","muted"));footer->addStretch();footer->addWidget(label("Testnet diagnostics only   |   No wallet keys stored   |   Zero developer fees","muted"));root->addLayout(footer);
+ auto* footer=new QHBoxLayout;footer->addWidget(label("PrimMiner 0.4.3-alpha","muted"));footer->addStretch();footer->addWidget(label("Testnet diagnostics only   |   No wallet keys stored   |   Zero developer fees","muted"));root->addLayout(footer);
  connect(nav,&QTabBar::currentChanged,pages,&QStackedWidget::setCurrentIndex);
  connect(startCpu,&QPushButton::clicked,this,[this]{beginSession();});
  connect(stopCpu,&QPushButton::clicked,this,[this]{requestStop();});
@@ -146,6 +158,12 @@ public:
   benchmarkActive=true;pilotPage->setLocalCpuActive(true);refreshControls();run->setText("Benchmark running…");
   sessionDetails->setText("Quick benchmark  ·  12,000 hashes");state->setText("● Local benchmark");watcher.setFuture(QtConcurrent::run([]{return zeev::benchmark();}));});
  connect(&watcher,&QFutureWatcher<zeev::Benchmark>::finished,this,[this]{bool ok=false;try{auto b=watcher.result();ok=b.hashes>0&&std::isfinite(b.hashes_per_second)&&b.hashes_per_second>0&&!b.samples.empty();QString s=QString::number(b.hashes_per_second/1000,'f',1)+" kH/s";rate->setText(s);average->setText("Average "+s);systemRate->setText("CPU  ·  "+s+"\nGPU  ·  Not enabled");chart->setSamples(std::move(b.samples));state->setText("● Offline mode");}catch(...){state->setText("Benchmark failed");}run->setText("Quick benchmark");benchmarkActive=false;pilotPage->setLocalCpuActive(false);refreshControls();if(closeAfterWork)QTimer::singleShot(0,this,[this]{close();});if(smokeTest)QTimer::singleShot(0,this,[ok]{QCoreApplication::exit(ok?0:1);});});style();refreshControls();
+ connect(&hardwareTimer,&QTimer::timeout,this,[this]{sampleHardware();});sampleHardware();hardwareTimer.start(1000);
+ if(hardwareSmoke){
+    pages->setCurrentIndex(1);
+    QTimer::singleShot(0,this,[this]{hardwarePage->smokeCheck([](bool ok){QCoreApplication::exit(ok?0:1);});});
+    QTimer::singleShot(25000,this,[]{QCoreApplication::exit(2);});
+ }
  if(sessionSmoke){
   duration->setValue(10);workerCount->setValue(std::min(2,workerCount->maximum()));
   QTimer::singleShot(0,this,[this]{if(!startCpu->isEnabled()||stopCpu->isEnabled()){QCoreApplication::exit(1);return;}startCpu->click();});
@@ -160,4 +178,4 @@ public:
 protected:
  void closeEvent(QCloseEvent* event)override{if(pilotPage->busy()){QMessageBox::information(this,"Diagnostic running","Wait for the bounded diagnostic response before closing to avoid an ambiguous submission.");event->ignore();}else if(localBusy()){closeAfterWork=true;requestStop();event->ignore();}else QWidget::closeEvent(event);}
 };
-int main(int argc,char** argv){QApplication app(argc,argv);QApplication::setApplicationName("PrimMiner");QApplication::setOrganizationName("BlockPrim");QApplication::setApplicationVersion("0.4.2-alpha");Window w(app.arguments().contains("--smoke-test"),app.arguments().contains("--testnet-ui-smoke-test"),app.arguments().contains("--cpu-session-smoke-test"));w.show();return app.exec();}
+int main(int argc,char** argv){QApplication app(argc,argv);QApplication::setApplicationName("PrimMiner");QApplication::setOrganizationName("BlockPrim");QApplication::setApplicationVersion("0.4.3-alpha");Window w(app.arguments().contains("--smoke-test"),app.arguments().contains("--testnet-ui-smoke-test"),app.arguments().contains("--cpu-session-smoke-test"),app.arguments().contains("--hardware-ui-smoke-test"));w.show();return app.exec();}

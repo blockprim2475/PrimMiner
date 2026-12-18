@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $Source = Split-Path -Parent $PSScriptRoot
 $Build = Join-Path $Source 'build-windows-x64'
 $Dist = Join-Path $Source 'dist'
-$Bundle = Join-Path $Dist 'PrimMiner-0.4.2-alpha-Windows-x64-Portable'
+$Bundle = Join-Path $Dist 'PrimMiner-0.4.3-alpha-Windows-x64-Portable'
 $Archive = "$Bundle.zip"
 
 function Invoke-Checked {
@@ -133,6 +133,10 @@ try {
     $Process = Start-Process -FilePath (Join-Path $Bundle 'PrimMiner.exe') -ArgumentList '--cpu-session-smoke-test','-platform','offscreen' -WorkingDirectory $Bundle -PassThru
     if (-not $Process.WaitForExit(45000)) { $Process.Kill(); throw 'CPU session UI smoke test timed out.' }
     if ($Process.ExitCode -ne 0) { throw "CPU session UI smoke test failed (exit $($Process.ExitCode))." }
+    $Process = Start-Process -FilePath (Join-Path $Bundle 'PrimMiner.exe') -ArgumentList '--hardware-ui-smoke-test','-platform','offscreen' -WorkingDirectory $Bundle -PassThru
+    if (-not $Process.WaitForExit(45000)) { $Process.Kill(); throw 'Hardware UI smoke test timed out.' }
+    if ($Process.ExitCode -ne 0) { throw "Hardware UI smoke test failed (exit $($Process.ExitCode))." }
+
 
 } finally {
     foreach ($Name in $Names) { [Environment]::SetEnvironmentVariable($Name,$Saved[$Name],'Process') }
@@ -163,7 +167,8 @@ foreach ($Notice in $PyInstallerNotices) {
     }
 }
 Copy-Item -LiteralPath (Join-Path $Source 'docs\PORTABLE_README.txt') -Destination (Join-Path $Bundle 'START_HERE.txt')
-@('CPU proof-of-work and localhost protocol tests passed.',
+@('CPU proof-of-work, hardware counter and multi-device inventory fixture tests, and localhost protocol tests passed.',
+  'Packaged Hardware page explicitly queried local OpenCL driver entries using the bundled CLI; no GPU calculation or network discovery.',
   'Packaged CPU CLI benchmark and bounded parallel test passed.',
   'Packaged GUI CPU session started explicitly, measured completed hashes, stopped and reset Start/Stop controls.',
   'Packaged Qt GUI offscreen startup and CPU benchmark passed.',

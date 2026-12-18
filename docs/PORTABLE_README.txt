@@ -1,4 +1,4 @@
-PrimMiner by BlockPrim | 0.4.2-alpha | Windows x64
+PrimMiner by BlockPrim | 0.4.3-alpha | Windows x64
 =====================================================
 1. Extract the ENTIRE portable ZIP into a local folder.
 2. Double-click PrimMiner.exe. Keep all DLLs, diagnostics and platforms folders.
@@ -9,16 +9,19 @@ PrimMiner by BlockPrim | 0.4.2-alpha | Windows x64
    Sessions are local-only and stop at the chosen duration (max 120 seconds)
    or 25 million hashes (the running batch finishes first). No temperature monitoring or throttle.
    Start conservatively; stop the test if your machine becomes too hot.
-4. Open Pools for developer-only testnet diagnostics. The CPU profile is prefilled with
+4. Open Hardware to view measured host CPU load and click Discover local GPUs.
+   The optional OpenCL query lists driver-reported entries; GPU hashing is
+   not enabled. No network discovery or fleet management is included.
+5. Open Pools for developer-only testnet diagnostics. The CPU profile is prefilled with
    testpool.zeevcoin.com:13037, TCP, as on the pool connection page.
    GPU/ASIC profiles are probe-only. No network action occurs at startup.
-5. Verify testnet identity, then click Probe pool. It subscribes without
+6. Verify testnet identity, then click Probe pool. It subscribes without
    authorizing or submitting a share.
-6. For an authorized low-difficulty test, enter your own public testnet payout
+7. For an authorized low-difficulty test, enter your own public testnet payout
    address, confirm the multiplier and hash budget, reconfirm testnet identity,
    and independently confirm wallet ownership (payout checkbox),
    then click Run one-share pilot. No keys or seed phrases. No auto-retry.
-7. Verify any acceptance independently in the pool operator's testnet records.
+8. Verify any acceptance independently in the pool operator's testnet records.
 
 The probe and pilot are explicit, bounded diagnostic actions, not continuous
 mining. A normal pool target may yield no candidate in this CPU budget.

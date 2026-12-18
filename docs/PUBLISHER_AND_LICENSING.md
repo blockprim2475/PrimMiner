@@ -1,6 +1,6 @@
 # PrimMiner by BlockPrim
 
-Current product and distribution policy — 0.4.2-alpha
+Current product and distribution policy — 0.4.3-alpha
 
 | Offering | Price | Distribution |
 | --- | --- | --- |
@@ -21,3 +21,6 @@ adopt a new legal license or impose terms on Heritage Collection purchasers.
 Third-party notices, including the existing HS-Miner MIT notice, are unchanged.
 
 The Windows testnet diagnostic bundles Python and PyInstaller runtime components. Review their applicable notices and redistribution obligations with the Qt, OpenSSL and MSVC terms before publication.
+
+### Product boundary
+PrimMiner is the free standalone desktop miner. PrimMiner Fleet is a separately planned commercial product; centralized fleet and facility management are not PrimMiner features. Fleet pricing has not been set.
