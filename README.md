@@ -1,6 +1,6 @@
-# PrimMiner 0.4.3-alpha — Local Hardware & CPU Lab
+# PrimMiner 0.4.4-alpha — GPU reference diagnostic
 
-Published identity: **PrimMiner by BlockPrim**. Builds on the validated 0.4.2-alpha parallel CPU desktop session and explicit testnet diagnostics. The Hardware page adds local host CPU utilization and optional, read-only OpenCL GPU inventory. GPU hashing, continuous live mining and verified payouts remain pending. See [local hardware notes](docs/LOCAL_HARDWARE_0.4.3.md), [CPU session details](docs/CPU_SESSION_0.4.2.md), and [profile and pilot gates](docs/TESTNET_PILOT_0.4.1.md).
+Published identity: **PrimMiner by BlockPrim**. Adds the first bounded developer OpenCL GPU digest self-check atop the CPU lab and local hardware inventory. The exact kernel is checked against the CPU digest reference on synthetic fixtures; physical GPU driver validation, GPU mining controls, sustained mining and live payouts are not yet complete. See [GPU reference diagnostic](docs/GPU_REFERENCE_0.4.4.md), [local hardware notes](docs/LOCAL_HARDWARE_0.4.3.md), [CPU session details](docs/CPU_SESSION_0.4.2.md), and [profile and pilot gates](docs/TESTNET_PILOT_0.4.1.md).
 
 ## Product direction
 
@@ -24,7 +24,7 @@ cmake --build build-core --config Release
 ctest --test-dir build-core -C Release --output-on-failure
 ```
 
-`build-core/primminer-cli benchmark` runs a bounded, CPU-only offline benchmark. On Windows multi-config generators the executable is `build-core/Release/primminer-cli.exe`. This does not submit shares or earn coins. For a bounded parallel test: `primminer-cli cpu-test 1 2 10000` (seconds, workers, maximum hashes). Read-only local GPU inventory: `primminer-cli gpu-inventory`. Other offline commands: `prepared-share HEX`, `handshake-share HEX`, `node-share HEX`, `scan-node HEX TARGET LIMIT [START]`. `scan-node` handles up to 50,000 hashes per invocation and rejects wraparound.
+`build-core/primminer-cli benchmark` runs a bounded, CPU-only offline benchmark. On Windows multi-config generators the executable is `build-core/Release/primminer-cli.exe`. This does not submit shares or earn coins. For a bounded parallel test: `primminer-cli cpu-test 1 2 10000` (seconds, workers, maximum hashes). Read-only local GPU inventory: `primminer-cli gpu-inventory`. Explicit developer-only device test: `primminer-cli gpu-selfcheck 1` (one-based entry from a fresh complete inventory; launches only 68 fixed synthetic digests on one device, then checks every digest against the CPU reference). No GPU mining or network connection. Other offline commands: `prepared-share HEX`, `handshake-share HEX`, `node-share HEX`, `scan-node HEX TARGET LIMIT [START]`. `scan-node` handles up to 50,000 hashes per invocation and rejects wraparound.
 
 ## 2. Testnet diagnostic (developer-only)
 

@@ -1,5 +1,6 @@
 #include "hardware.hpp"
 #include "hardware_detail.hpp"
+#include "opencl_runtime.hpp"
 #include <charconv>
 #include <algorithm>
 #include <array>
@@ -75,35 +76,6 @@ std::optional<CpuTicks> read_cpu_ticks() {
 namespace {
 // OpenCL 1.0 ABI declarations are isolated for deterministic fake-driver tests.
 using namespace detail;
-class OpenClRuntime {
-#if defined(_WIN32)
-    HMODULE handle=LoadLibraryExW(L"OpenCL.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
-#else
-#if defined(__APPLE__)
-    void* handle=dlopen("/System/Library/Frameworks/OpenCL.framework/OpenCL",RTLD_NOW|RTLD_LOCAL);
-#else
-    void* handle=dlopen("libOpenCL.so.1",RTLD_NOW|RTLD_LOCAL);
-#endif
-#endif
-public:
-    OpenClRuntime()=default;
-    OpenClRuntime(const OpenClRuntime&)=delete;
-    ~OpenClRuntime(){if(handle){
-#if defined(_WIN32)
-        FreeLibrary(handle);
-#else
-        dlclose(handle);
-#endif
-    }}
-    template<class T> T find(const char* name)const{
-        if(!handle)return nullptr;
-#if defined(_WIN32)
-        return reinterpret_cast<T>(GetProcAddress(handle,name));
-#else
-        return reinterpret_cast<T>(dlsym(handle,name));
-#endif
-    }
-};
 std::string safe_text(std::string s){
     for(auto& c:s)if(static_cast<unsigned char>(c)<32||static_cast<unsigned char>(c)==127)c=' ';
     while(!s.empty()&&s.back()==' ')s.pop_back();

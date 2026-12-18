@@ -1,4 +1,4 @@
-PrimMiner by BlockPrim | 0.4.3-alpha | Windows x64
+PrimMiner by BlockPrim | 0.4.4-alpha | Windows x64
 =====================================================
 1. Extract the ENTIRE portable ZIP into a local folder.
 2. Double-click PrimMiner.exe. Keep all DLLs, diagnostics and platforms folders.
@@ -12,6 +12,8 @@ PrimMiner by BlockPrim | 0.4.3-alpha | Windows x64
 4. Open Hardware to view measured host CPU load and click Discover local GPUs.
    The optional OpenCL query lists driver-reported entries; GPU hashing is
    not enabled. No network discovery or fleet management is included.
+   The bundled CLI contains an experimental, explicit gpu-selfcheck INDEX
+   command for developer hardware validation only; it is not GPU mining.
 5. Open Pools for developer-only testnet diagnostics. The CPU profile is prefilled with
    testpool.zeevcoin.com:13037, TCP, as on the pool connection page.
    GPU/ASIC profiles are probe-only. No network action occurs at startup.

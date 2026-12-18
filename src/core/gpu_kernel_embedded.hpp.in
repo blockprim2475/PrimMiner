@@ -1,0 +1,4 @@
+#pragma once
+namespace primminer::detail {
+inline constexpr char gpu_kernel_source[]=R"PMCL(@PRIMMINER_GPU_KERNEL@)PMCL";
+}
