@@ -207,7 +207,7 @@ class Session:
         raise ValueError('too many notifications')
 
     def subscribe(self):
-        result = self.call('mining.subscribe',['PrimMiner/0.4.7-alpha'])
+        result = self.call('mining.subscribe',['PrimMiner/0.4.8-alpha'])
         if not isinstance(result,list) or len(result)!=3 or type(result[2]) is not int or result[2]!=4:
             raise ValueError('unsupported subscription result')
         self.extra1 = hx(result[1],4)

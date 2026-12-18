@@ -128,7 +128,7 @@ class Window final : public QWidget {
  chart->setLight(false);}
  QWidget* simplePage(const QString& heading,const QString& body){auto* w=new QWidget;auto* l=new QVBoxLayout(w);l->setContentsMargins(24,30,24,30);l->addWidget(label(heading,"hero"));l->addWidget(label(body,"muted"));l->addStretch();return w;}
 public:
- explicit Window(bool smoke=false,bool pilotSmoke=false,bool cpuSmoke=false,bool hardwareSmoke=false):smokeTest(smoke),sessionSmoke(cpuSmoke){setWindowTitle("PrimMiner — Development 0.4.7-alpha");resize(1280,800);setMinimumSize(950,680);
+ explicit Window(bool smoke=false,bool pilotSmoke=false,bool cpuSmoke=false,bool hardwareSmoke=false):smokeTest(smoke),sessionSmoke(cpuSmoke){setWindowTitle("PrimMiner — Development 0.4.8-alpha");resize(1280,800);setMinimumSize(950,680);
  auto* root=new QVBoxLayout(this);root->setContentsMargins(38,24,38,20);root->setSpacing(20);
  auto* header=new QHBoxLayout;auto* brand=new QVBoxLayout;brand->setSpacing(1);brand->addWidget(label("PrimMiner","wordmark"));brand->addWidget(label("by BlockPrim","publisher"));header->addLayout(brand);header->addStretch();auto* nav=new QTabBar;for(auto t:{"Mining","Hardware","Pools","Wallet","Settings"})nav->addTab(t);nav->setExpanding(false);header->addWidget(nav);header->addStretch();state=label("● Offline mode","muted");header->addWidget(state);root->addLayout(header);
  pages=new QStackedWidget;root->addWidget(pages,1);auto* mining=new QWidget;auto* ml=new QVBoxLayout(mining);ml->setContentsMargins(0,0,0,0);ml->setSpacing(15);ml->addWidget(label("MINING DASHBOARD","muted"));ml->addWidget(label("CPU mining lab","hero"));ml->addWidget(label("OFFLINE CPU WORKLOAD  •  NO SHARES OR REWARDS","muted"));
@@ -156,7 +156,7 @@ public:
  });
  pages->addWidget(simplePage("Wallet","A public testnet payout address can be entered in Pools for an explicit pilot. PrimMiner is not a wallet and does not store or need private keys."));
  auto* settings=simplePage("Settings","PrimMiner by BlockPrim");auto* sl=qobject_cast<QVBoxLayout*>(settings->layout());sl->insertWidget(2,label("PrimMiner Community Edition  ·  Free","section"));sl->insertWidget(3,label("Copper Dark included. All mining functionality is free; no developer mining fees or subscriptions.","muted"));sl->insertWidget(4,label("Heritage Collection  ·  $4.95 USD","section"));sl->insertWidget(5,label("One purchase for the entire nostalgic interface library, available by direct download. Theme import and the storefront are planned.","muted"));pages->addWidget(settings);
- auto* footer=new QHBoxLayout;footer->addWidget(label("PrimMiner 0.4.7-alpha","muted"));footer->addStretch();footer->addWidget(label("Testnet diagnostics only   |   No wallet keys stored   |   Zero developer fees","muted"));root->addLayout(footer);
+ auto* footer=new QHBoxLayout;footer->addWidget(label("PrimMiner 0.4.8-alpha","muted"));footer->addStretch();footer->addWidget(label("Testnet diagnostics only   |   No wallet keys stored   |   Zero developer fees","muted"));root->addLayout(footer);
  connect(nav,&QTabBar::currentChanged,pages,&QStackedWidget::setCurrentIndex);
  connect(startCpu,&QPushButton::clicked,this,[this]{beginSession();});
  connect(stopCpu,&QPushButton::clicked,this,[this]{requestStop();});
@@ -186,4 +186,4 @@ public:
 protected:
  void closeEvent(QCloseEvent* event)override{if(pilotPage->busy()){QMessageBox::information(this,"Diagnostic running","Wait for the bounded diagnostic response before closing to avoid an ambiguous submission.");event->ignore();}else if(localBusy()){closeAfterWork=true;if(hardwarePage->benchmarkActive())hardwarePage->cancelBenchmark();else requestStop();event->ignore();}else QWidget::closeEvent(event);}
 };
-int main(int argc,char** argv){QApplication app(argc,argv);QApplication::setApplicationName("PrimMiner");QApplication::setOrganizationName("BlockPrim");QApplication::setApplicationVersion("0.4.7-alpha");Window w(app.arguments().contains("--smoke-test"),app.arguments().contains("--testnet-ui-smoke-test"),app.arguments().contains("--cpu-session-smoke-test"),app.arguments().contains("--hardware-ui-smoke-test"));w.show();return app.exec();}
+int main(int argc,char** argv){QApplication app(argc,argv);QApplication::setApplicationName("PrimMiner");QApplication::setOrganizationName("BlockPrim");QApplication::setApplicationVersion("0.4.8-alpha");Window w(app.arguments().contains("--smoke-test"),app.arguments().contains("--testnet-ui-smoke-test"),app.arguments().contains("--cpu-session-smoke-test"),app.arguments().contains("--hardware-ui-smoke-test"));w.show();return app.exec();}

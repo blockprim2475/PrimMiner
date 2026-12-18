@@ -1,5 +1,6 @@
 #include "gpu_selfcheck.hpp"
 #include "gpu_batch_policy.hpp"
+#include "gpu_digest_verifier.hpp"
 #include "gpu_kernel_embedded.hpp"
 #include "hardware_detail.hpp"
 #include "opencl_runtime.hpp"
@@ -97,10 +98,13 @@ GpuIdentity identity(Info info,ClDevice d){
     // Do not guess a domain or trust enumeration order when KHR identifiers are absent.
     return id;
 }
-GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigned seconds=0,unsigned intensity=0,MonitorProgress progress={},bool persistent_fixture=false){
+GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigned seconds=0,unsigned intensity=0,MonitorProgress progress={},bool persistent_fixture=false,unsigned verification_workers=1){
     GpuSelfcheckResult out;
     if(index<1||index>64){out.state=GpuSelfcheckResult::State::Failed;out.message="Device index must be 1..64";return out;}
     // The CPU-only fixture exercises a fixed test sequence, never the monitored GPU loop.
+    if(!valid_verifier_workers(verification_workers)){
+        out.state=GpuSelfcheckResult::State::Failed;out.message="CPU verification workers must be 1, 2 or 4";return out;
+    }
     if(persistent_fixture&&(device_type!=cl_cpu||seconds||benchmark)){
         out.state=GpuSelfcheckResult::State::Failed;out.message="Invalid persistent test mode";return out;
     }
@@ -226,6 +230,9 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
             handle_check(output,error,"Persistent output buffer");
             check(set_arg(kernel.value,0,sizeof(input.value),&input.value),"Persistent input argument");
             check(set_arg(kernel.value,2,sizeof(output.value),&output.value),"Persistent output argument");
+            GpuDigestVerifier verifier(verification_workers);
+            out.monitored_requested_workers=verification_workers;
+            out.monitored_verification_workers=verifier.workers();
             thermal_check();
             out.persistent_setup_seconds=std::chrono::duration<double>(clock::now()-setup_started).count();
             auto persistent_batch=[&](ClUInt start,std::size_t count){
@@ -241,12 +248,8 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
                 const auto dispatch_seconds=std::chrono::duration<double>(clock::now()-dispatch_started).count();
                 thermal_check();
                 const auto verify_started=clock::now();
-                for(unsigned i=0;i<count;++i){
-                    auto candidate=work;zeev::set_nonce(candidate,start+i);
-                    const auto digest=zeev::share_hash(candidate,zeev::WorkFormat::ZeevPreparedCommit);
-                    if(!std::equal(digest.begin(),digest.end(),digests.begin()+32u*i))
-                        throw std::runtime_error("Digest mismatch: persistent device output rejected");
-                }
+                verifier.verify(work,start,static_cast<unsigned>(count),
+                    std::span<const std::uint8_t>(digests.data(),count*32u));
                 const auto verify_seconds=std::chrono::duration<double>(clock::now()-verify_started).count();
                 thermal_check();
                 // Accept a whole batch only after all digests and thermal checks succeed.
@@ -317,11 +320,12 @@ GpuTelemetryReport gpu_telemetry(unsigned index){
     }catch(const std::exception& e){out.message=e.what();}
     return out;
 }
-GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned intensity,MonitorProgress progress){
+GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned intensity,MonitorProgress progress,unsigned verification_workers){
     if(seconds<1||seconds>gpu_monitor_max_seconds||intensity<1||intensity>3){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="Duration must be 1..10 seconds and intensity 1..3.";return r;}
-    return run(cl_gpu,index,false,seconds,intensity,std::move(progress));
+    if(!valid_verifier_workers(verification_workers)){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="CPU verification workers must be 1, 2 or 4.";return r;}
+    return run(cl_gpu,index,false,seconds,intensity,std::move(progress),false,verification_workers);
 }
 GpuSelfcheckResult detail::opencl_cpu_fixture(){return run(cl_cpu,1,false);}
 GpuSelfcheckResult detail::opencl_cpu_benchmark_fixture(){return run(cl_cpu,1,true);}
-GpuSelfcheckResult detail::opencl_cpu_persistent_fixture(){return run(cl_cpu,1,false,0,0,{},true);}
+GpuSelfcheckResult detail::opencl_cpu_persistent_fixture(unsigned verification_workers){return run(cl_cpu,1,false,0,0,{},true,verification_workers);}
 }

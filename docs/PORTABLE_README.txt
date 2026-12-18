@@ -1,4 +1,4 @@
-PrimMiner by BlockPrim | 0.4.7-alpha | Windows x64
+PrimMiner by BlockPrim | 0.4.8-alpha | Windows x64
 =====================================================
 1. Extract the ENTIRE portable ZIP into a local folder.
 2. Double-click PrimMiner.exe. Keep all DLLs, diagnostics and platforms folders.
@@ -42,7 +42,14 @@ per dispatch. Low/Medium retain 128/256 and 10/5 ms pauses. The measured
 loop remains capped at 10 seconds or 1,048,576 verified hashes. Each batch
 finishes before the next; an in-flight driver call can extend total time.
 The summary separates dispatch/read, CPU verification and full-loop rates.
-See docs/GPU_OPTIMIZATION_0.4.7.md in the source repository.
+New in 0.4.8: select CPU verification workers (1, 2 or 4; default 1).
+The worker count is limited to reported logical processors, and every
+digest must still match. CPU temperature is not monitored; start with one
+worker and compare two and four only if the computer remains stable.
+The hash cap and GPU temperature guard are unchanged. The final summary
+reports requested and effective workers, dispatch/read and verification
+rates. A shorter run may indicate the same fixed hash cap was reached.
+See docs/GPU_PARALLEL_VERIFICATION_0.4.8.md in the source repository.
 Copper Dark is included free. No developer mining fees or subscriptions.
 Heritage Collection: planned $4.95 USD entire direct-download library.
 Other future premium interfaces: $9.95 each. Theme import is not implemented.

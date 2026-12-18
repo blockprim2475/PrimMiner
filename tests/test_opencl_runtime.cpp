@@ -1,6 +1,8 @@
 #include "gpu_selfcheck.hpp"
 #include <iostream>
 #include <cmath>
+#include <algorithm>
+#include <thread>
 int main(){
     auto r=primminer::detail::opencl_cpu_fixture();
     std::cout<<"CPU OpenCL fixture device: "<<r.device<<"\n"<<r.message<<"\nVerified fixture digests: "<<r.verified_hashes<<"\n";
@@ -13,14 +15,20 @@ int main(){
     if(!(b.state==primminer::GpuSelfcheckResult::State::Passed&&b.verified_hashes==68&&
       b.verified_benchmark_hashes==primminer::gpu_benchmark_hashes&&std::isfinite(b.dispatch_read_seconds)&&
       b.dispatch_read_seconds>0&&b.benchmark_wall_seconds>=b.dispatch_read_seconds))return 1;
-    auto p=primminer::detail::opencl_cpu_persistent_fixture();
-    std::cout<<"Fixed persistent-buffer CPU OpenCL fixture: "<<p.device<<"\n"<<p.message
-             <<"\nVerified self-check digests: "<<p.verified_hashes
-             <<"\nVerified persistent digests: "<<p.verified_monitored_hashes
-             <<"\nCompleted persistent batches: "<<p.monitored_batches
-             <<"\nLargest batch: "<<p.monitored_largest_batch<<"\n";
-    return p.state==primminer::GpuSelfcheckResult::State::Passed&&p.verified_hashes==68&&
-      p.verified_monitored_hashes==7807&&p.monitored_batches==5&&p.monitored_largest_batch==4096&&
-      p.monitored_dispatch_read_seconds>0&&p.monitored_cpu_verify_seconds>0&&
-      p.monitored_seconds>=p.monitored_dispatch_read_seconds+p.monitored_cpu_verify_seconds?0:1;
+    for(unsigned requested:{1u,2u,4u}){
+        auto p=primminer::detail::opencl_cpu_persistent_fixture(requested);
+        std::cout<<"Fixed persistent-buffer CPU OpenCL fixture: "<<p.device<<"\n"<<p.message
+                 <<"\nRequested/effective verification workers: "<<requested<<"/"<<p.monitored_verification_workers
+                 <<"\nVerified self-check digests: "<<p.verified_hashes
+                 <<"\nVerified persistent digests: "<<p.verified_monitored_hashes
+                 <<"\nCompleted persistent batches: "<<p.monitored_batches
+                 <<"\nLargest batch: "<<p.monitored_largest_batch<<"\n";
+        if(!(p.state==primminer::GpuSelfcheckResult::State::Passed&&p.verified_hashes==68&&
+          p.verified_monitored_hashes==7807&&p.monitored_batches==5&&p.monitored_largest_batch==4096&&
+          p.monitored_requested_workers==requested&&
+          p.monitored_verification_workers==std::min(requested,std::max(1u,std::thread::hardware_concurrency()))&&
+          p.monitored_dispatch_read_seconds>0&&p.monitored_cpu_verify_seconds>0&&
+          p.monitored_seconds>=p.monitored_dispatch_read_seconds+p.monitored_cpu_verify_seconds))return 1;
+    }
+    return 0;
 }

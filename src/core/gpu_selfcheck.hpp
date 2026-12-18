@@ -12,7 +12,7 @@ struct GpuSelfcheckResult{
     unsigned verified_monitored_hashes{};
     double monitored_seconds{};
     double persistent_setup_seconds{},monitored_dispatch_read_seconds{},monitored_cpu_verify_seconds{};
-    unsigned monitored_batches{},monitored_largest_batch{};
+    unsigned monitored_batches{},monitored_largest_batch{},monitored_requested_workers{},monitored_verification_workers{};
     bool monitored_hash_cap_reached{};
     double dispatch_read_seconds{},benchmark_wall_seconds{};
     std::string device,message;
@@ -27,12 +27,12 @@ GpuSelfcheckResult gpu_benchmark(unsigned one_based_index);
 struct GpuTelemetryReport {bool matched{};std::string device,message;GpuTelemetry sample;};
 GpuTelemetryReport gpu_telemetry(unsigned index);
 using MonitorProgress=std::function<void(unsigned,double,const GpuTelemetry&)>;
-GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned intensity,MonitorProgress progress);
+GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned intensity,MonitorProgress progress,unsigned verification_workers=1);
 namespace detail {
 // Only used by the optional CPU OpenCL runtime fixture executable.
 // Reports CPU-runtime validation, never physical GPU validation.
 GpuSelfcheckResult opencl_cpu_fixture();
 GpuSelfcheckResult opencl_cpu_benchmark_fixture();
-GpuSelfcheckResult opencl_cpu_persistent_fixture();
+GpuSelfcheckResult opencl_cpu_persistent_fixture(unsigned verification_workers=1);
 }
 }
