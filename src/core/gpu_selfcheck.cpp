@@ -5,6 +5,8 @@
 #include "pow.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 
@@ -74,7 +76,7 @@ std::string device_name(Info info,ClDevice d){
     for(auto& c:s)if(static_cast<unsigned char>(c)<32||static_cast<unsigned char>(c)==127)c=' ';
     return s.empty()?"Unknown device":s;
 }
-GpuSelfcheckResult run(ClULong device_type,unsigned index){
+GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark){
     GpuSelfcheckResult out;
     if(index<1||index>64){out.state=GpuSelfcheckResult::State::Failed;out.message="Device index must be 1..64";return out;}
     try{
@@ -118,35 +120,66 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index){
         check(build(program.value,1,&device,"-cl-std=CL1.2",nullptr,nullptr),"Kernel compilation");
         Resource kernel(create_kernel(program.value,"primminer_share_fixture",&error),release_kernel);
         handle_check(kernel,error,"Kernel creation");
-        constexpr std::size_t count=17;
-        constexpr std::array<ClUInt,4> starts={0,255,0x12345678u,std::numeric_limits<ClUInt>::max()-16u};
-        for(unsigned fixture=0;fixture<starts.size();++fixture){
-            zeev::Work work{};
-            if(fixture!=0)for(unsigned i=0;i<work.size();++i)work[i]=static_cast<std::uint8_t>(i*31u+fixture*91u);
-            std::array<std::uint8_t,count*32> digests{};
+        using clock=std::chrono::steady_clock;
+        auto batch=[&](zeev::Work work,ClUInt start,std::size_t count,bool timed){
+            // No path accepts arbitrary pool work or an unbounded range.
+            if(count<1||count>gpu_benchmark_batch||
+               std::uint64_t(start)+count>std::uint64_t(std::numeric_limits<ClUInt>::max())+1)
+                throw std::runtime_error("Invalid offline diagnostic batch");
+            std::vector<std::uint8_t> digests(count*32u);
             Resource input(create_buffer(context.value,cl_mem_read_only|cl_mem_copy_host_ptr,work.size(),work.data(),&error),release_mem);
             handle_check(input,error,"Input buffer");
             Resource output(create_buffer(context.value,cl_mem_write_only,digests.size(),nullptr,&error),release_mem);
             handle_check(output,error,"Output buffer");
             check(set_arg(kernel.value,0,sizeof(input.value),&input.value),"Input argument");
-            check(set_arg(kernel.value,1,sizeof(starts[fixture]),&starts[fixture]),"Nonce argument");
+            check(set_arg(kernel.value,1,sizeof(start),&start),"Nonce argument");
             check(set_arg(kernel.value,2,sizeof(output.value),&output.value),"Output argument");
+            auto begun=clock::now();
             check(enqueue(queue.value,kernel.value,1,nullptr,&count,nullptr,0,nullptr,nullptr),"Fixture dispatch");
             check(read(queue.value,output.value,1,0,digests.size(),digests.data(),0,nullptr,nullptr),"Fixture read");
+            if(timed)out.dispatch_read_seconds+=std::chrono::duration<double>(clock::now()-begun).count();
             for(unsigned i=0;i<count;++i){
-                auto candidate=work;zeev::set_nonce(candidate,starts[fixture]+i);
+                auto candidate=work;zeev::set_nonce(candidate,start+i);
                 auto digest=zeev::share_hash(candidate,zeev::WorkFormat::ZeevPreparedCommit);
                 if(!std::equal(digest.begin(),digest.end(),digests.begin()+32u*i))
                     throw std::runtime_error("Digest mismatch: device output rejected");
-                ++out.verified_hashes;
+                if(timed)++out.verified_benchmark_hashes;else ++out.verified_hashes;
             }
+        };
+        constexpr std::array<ClUInt,4> starts={0,255,0x12345678u,std::numeric_limits<ClUInt>::max()-16u};
+        for(unsigned fixture=0;fixture<starts.size();++fixture){
+            zeev::Work work{};
+            if(fixture!=0)for(unsigned i=0;i<work.size();++i)work[i]=static_cast<std::uint8_t>(i*31u+fixture*91u);
+            batch(work,starts[fixture],17,false);
+        }
+        if(benchmark){
+            // After mandatory verified warm-up, 8 disjoint fixed 512-digest batches.
+            // All output is verified on the host. Stop requesting work at the
+            // first failure; no retries, no repeated or sustained GPU sessions.
+            const auto begun=clock::now();
+            zeev::Work work{};
+            for(unsigned i=0;i<work.size();++i)work[i]=static_cast<std::uint8_t>(i*19u+73u);
+            for(ClUInt start=0;start<gpu_benchmark_hashes;start+=gpu_benchmark_batch){
+                if(clock::now()-begun>std::chrono::seconds(10))
+                    throw std::runtime_error("Offline benchmark deadline exceeded");
+                batch(work,0x00800000u+start,gpu_benchmark_batch,true);
+            }
+            out.benchmark_wall_seconds=std::chrono::duration<double>(clock::now()-begun).count();
+            if(out.verified_benchmark_hashes!=gpu_benchmark_hashes||
+               !std::isfinite(out.dispatch_read_seconds)||out.dispatch_read_seconds<=0||
+               !std::isfinite(out.benchmark_wall_seconds)||out.benchmark_wall_seconds<=0||
+               out.benchmark_wall_seconds<out.dispatch_read_seconds)
+                throw std::runtime_error("Invalid measured benchmark result");
         }
         out.state=GpuSelfcheckResult::State::Passed;
-        out.message="All fixed fixture digests matched CPU reference. No network or mining rewards.";
+        out.message=benchmark?"All self-check and benchmark digests matched CPU reference. No network or mining rewards.":
+            "All fixed fixture digests matched CPU reference. No network or mining rewards.";
     }catch(const std::exception& e){out.state=GpuSelfcheckResult::State::Failed;out.message=e.what();}
     return out;
 }
 }
-GpuSelfcheckResult gpu_selfcheck(unsigned index){return run(cl_gpu,index);}
-GpuSelfcheckResult detail::opencl_cpu_fixture(){return run(cl_cpu,1);}
+GpuSelfcheckResult gpu_selfcheck(unsigned index){return run(cl_gpu,index,false);}
+GpuSelfcheckResult gpu_benchmark(unsigned index){return run(cl_gpu,index,true);}
+GpuSelfcheckResult detail::opencl_cpu_fixture(){return run(cl_cpu,1,false);}
+GpuSelfcheckResult detail::opencl_cpu_benchmark_fixture(){return run(cl_cpu,1,true);}
 }

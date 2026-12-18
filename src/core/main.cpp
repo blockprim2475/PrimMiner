@@ -3,16 +3,28 @@
 #include "gpu_selfcheck.hpp"
 #include <algorithm>
 #include <iostream>
+#include <iomanip>
 #include <stdexcept>
 #include <charconv>
 #include <limits>
 int main(int argc,char**argv){try{
  if(argc==2&&std::string(argv[1])=="gpu-inventory"){std::cout<<primminer::format_gpu_inventory(primminer::discover_opencl_gpus());return 0;}
- if(argc==3&&std::string(argv[1])=="gpu-selfcheck"){
+ if(argc==3&&(std::string(argv[1])=="gpu-selfcheck"||std::string(argv[1])=="gpu-benchmark")){
   unsigned index=0;std::string arg=argv[2];auto [end,ec]=std::from_chars(arg.data(),arg.data()+arg.size(),index);
   if(ec!=std::errc{}||end!=arg.data()+arg.size()||index<1||index>64)throw std::invalid_argument("GPU entry must be 1..64");
-  auto r=primminer::gpu_selfcheck(index);
-  std::cout<<"Offline GPU self-check (entry "<<index<<"): "<<r.device<<"\n"<<r.message<<"\nVerified digests: "<<r.verified_hashes<<"\n";
+  const bool benchmark=std::string(argv[1])=="gpu-benchmark";
+  auto r=benchmark?primminer::gpu_benchmark(index):primminer::gpu_selfcheck(index);
+  std::cout<<(benchmark?"Offline GPU benchmark (entry ":"Offline GPU self-check (entry ")<<index<<"): "<<r.device<<"\n"<<r.message<<"\nVerified digests: "<<r.verified_hashes<<"\n";
+  if(benchmark){
+   std::cout<<"Verified benchmark digests: "<<r.verified_benchmark_hashes<<"\n";
+   if(r.state==primminer::GpuSelfcheckResult::State::Passed){
+    std::cout<<std::fixed<<std::setprecision(6)<<"Dispatch + read seconds: "<<r.dispatch_read_seconds
+             <<"\nVerified benchmark elapsed seconds: "<<r.benchmark_wall_seconds<<std::setprecision(2)
+             <<"\nBatch dispatch + read rate: "<<r.verified_benchmark_hashes/r.dispatch_read_seconds<<" H/s"
+             <<"\nVerified end-to-end rate: "<<r.verified_benchmark_hashes/r.benchmark_wall_seconds<<" H/s\n";
+    std::cout<<"Bounded offline sample only; not sustained mining hashrate.\n";
+   }
+  }
   return r.state==primminer::GpuSelfcheckResult::State::Passed?0:r.state==primminer::GpuSelfcheckResult::State::Unavailable?3:1;
  }
  if(argc==2&&std::string(argv[1])=="benchmark"){auto b=zeev::benchmark();std::cout<<"Offline CPU benchmark: "<<b.hashes_per_second<<" H/s ("<<b.hashes<<" hashes); no rewards or network traffic\n";return 0;}
@@ -45,5 +57,5 @@ int main(int argc,char**argv){try{
   std::cout<<"{\"nonce\":null,\"attempted\":"<<limit<<"}\n";return 0;
  }
  if(argc==3){std::string cmd=argv[1];auto b=zeev::unhex(argv[2]);zeev::Work w{};if(cmd=="node-share")w=zeev::prepare_node_header(b);else if(cmd=="prepared-share"||cmd=="handshake-share"){if(b.size()!=w.size())throw std::invalid_argument("work must be 256 bytes");std::copy(b.begin(),b.end(),w.begin());}else throw std::invalid_argument("unknown command");auto h=zeev::share_hash(w,cmd=="handshake-share"?zeev::WorkFormat::HandshakeMaskHash:zeev::WorkFormat::ZeevPreparedCommit);std::cout<<zeev::hex(h)<<'\n';return 0;}
- std::cout<<"PrimMiner 0.4.4-alpha — offline only\nUsage: primminer-cli gpu-inventory | gpu-selfcheck INDEX | benchmark | cpu-test SECONDS WORKERS MAX_HASHES | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START] | scan-node-parallel HEX TARGET LIMIT START WORKERS\n";return argc==1?0:2;
+ std::cout<<"PrimMiner 0.4.5-alpha — offline only\nUsage: primminer-cli gpu-inventory | gpu-selfcheck INDEX | gpu-benchmark INDEX | benchmark | cpu-test SECONDS WORKERS MAX_HASHES | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START] | scan-node-parallel HEX TARGET LIMIT START WORKERS\n";return argc==1?0:2;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

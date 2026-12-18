@@ -6,14 +6,21 @@ struct GpuSelfcheckResult{
     enum class State{Passed,Unavailable,Failed};
     State state{State::Unavailable};
     unsigned verified_hashes{};
+    unsigned verified_benchmark_hashes{};
+    double dispatch_read_seconds{},benchmark_wall_seconds{};
     std::string device,message;
 };
 // Explicit developer diagnostic. Fixed synthetic inputs, one selected device,
 // 68 digests, compare each against CPU reference. No mining or pool access.
 GpuSelfcheckResult gpu_selfcheck(unsigned one_based_index);
+// A separate fixed 4096-digest benchmark after the 68-digest self-check.
+inline constexpr unsigned gpu_benchmark_hashes=4096;
+inline constexpr unsigned gpu_benchmark_batch=512;
+GpuSelfcheckResult gpu_benchmark(unsigned one_based_index);
 namespace detail {
 // Only used by the optional CPU OpenCL runtime fixture executable.
 // Reports CPU-runtime validation, never physical GPU validation.
 GpuSelfcheckResult opencl_cpu_fixture();
+GpuSelfcheckResult opencl_cpu_benchmark_fixture();
 }
 }
