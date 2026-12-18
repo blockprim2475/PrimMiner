@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $Source = Split-Path -Parent $PSScriptRoot
 $Build = Join-Path $Source 'build-windows-x64'
 $Dist = Join-Path $Source 'dist'
-$Bundle = Join-Path $Dist 'PrimMiner-0.3.3-Windows-x64-Portable'
+$Bundle = Join-Path $Dist 'PrimMiner-0.4.8-alpha-Windows-x64-Portable'
 $Archive = "$Bundle.zip"
 
 function Invoke-Checked {
@@ -37,7 +37,7 @@ Require-File $Deploy
 Require-File (Join-Path $QtRoot 'lib\cmake\Qt6\Qt6Config.cmake')
 $CMake = (Get-Command cmake.exe -ErrorAction Stop).Source
 $CTest = (Get-Command ctest.exe -ErrorAction Stop).Source
-Get-Command python.exe -ErrorAction Stop | Out-Null
+$Python = (Get-Command python.exe -ErrorAction Stop).Source
 
 # Keep binaries and dependencies on MSVC x64. vcpkg classic mode places OpenSSL in
 # installed/x64-windows; no build cache or dependencies copied from untrusted projects.
@@ -96,6 +96,25 @@ Require-File (Join-Path $Bundle 'Qt6Core.dll')
 Require-File (Join-Path $Bundle 'vcruntime140.dll')
 Require-File (Join-Path $Bundle 'msvcp140.dll')
 
+# Package the existing reviewed protocol client as an app-local executable.
+# CI installs the pinned PyInstaller version beforehand.
+$DiagnosticDist = Join-Path $Bundle 'diagnostics'
+Invoke-Checked $Python @('-m','PyInstaller','--onedir','--console','--noupx','--name','primminer-testnet',
+    '--paths',(Join-Path $Source 'tools'),'--distpath',$DiagnosticDist,
+    '--workpath',(Join-Path $Build 'pyinstaller-work'),'--specpath',$Build,(Join-Path $Source 'tools\testnet_pilot.py'))
+$Pilot = Join-Path $DiagnosticDist 'primminer-testnet\primminer-testnet.exe'
+Require-File $Pilot
+
+# Validate packaged helper against the independent local-pool fixture.
+$SavedPilot = [Environment]::GetEnvironmentVariable('PRIMMINER_PILOT_EXE','Process')
+try {
+    $env:PRIMMINER_PILOT_EXE = $Pilot
+    Invoke-Checked $Python @((Join-Path $Source 'tests\test_pilot.py'),
+        (Join-Path $Bundle 'primminer-cli.exe'),'Tests.test_cli_tcp_probe_and_pilot')
+} finally {
+    [Environment]::SetEnvironmentVariable('PRIMMINER_PILOT_EXE',$SavedPilot,'Process')
+}
+
 # Validate the installed folder with developer PATH and Qt environment removed.
 $Names = @('PATH','QT_PLUGIN_PATH','QT_QPA_PLATFORM_PLUGIN_PATH','QTDIR','QT_QPA_PLATFORM')
 $Saved = @{}
@@ -107,6 +126,18 @@ try {
     $Process = Start-Process -FilePath (Join-Path $Bundle 'PrimMiner.exe') -ArgumentList '--smoke-test','-platform','offscreen' -WorkingDirectory $Bundle -PassThru
     if (-not $Process.WaitForExit(45000)) { $Process.Kill(); throw 'Packaged GUI smoke test timed out.' }
     if ($Process.ExitCode -ne 0) { throw "Packaged GUI smoke test failed (exit $($Process.ExitCode))." }
+    $Process = Start-Process -FilePath (Join-Path $Bundle 'PrimMiner.exe') -ArgumentList '--testnet-ui-smoke-test','-platform','offscreen' -WorkingDirectory $Bundle -PassThru
+    if (-not $Process.WaitForExit(45000)) { $Process.Kill(); throw 'Testnet UI smoke test timed out.' }
+    if ($Process.ExitCode -ne 0) { throw "Testnet UI smoke test failed (exit $($Process.ExitCode))." }
+    Invoke-Checked (Join-Path $Bundle 'primminer-cli.exe') @('cpu-test','1','2','10000')
+    $Process = Start-Process -FilePath (Join-Path $Bundle 'PrimMiner.exe') -ArgumentList '--cpu-session-smoke-test','-platform','offscreen' -WorkingDirectory $Bundle -PassThru
+    if (-not $Process.WaitForExit(45000)) { $Process.Kill(); throw 'CPU session UI smoke test timed out.' }
+    if ($Process.ExitCode -ne 0) { throw "CPU session UI smoke test failed (exit $($Process.ExitCode))." }
+    $Process = Start-Process -FilePath (Join-Path $Bundle 'PrimMiner.exe') -ArgumentList '--hardware-ui-smoke-test','-platform','offscreen' -WorkingDirectory $Bundle -PassThru
+    if (-not $Process.WaitForExit(45000)) { $Process.Kill(); throw 'Hardware UI smoke test timed out.' }
+    if ($Process.ExitCode -ne 0) { throw "Hardware UI smoke test failed (exit $($Process.ExitCode))." }
+
+
 } finally {
     foreach ($Name in $Names) { [Environment]::SetEnvironmentVariable($Name,$Saved[$Name],'Process') }
 }
@@ -121,10 +152,30 @@ $QtLicenses = Join-Path $QtRoot 'LICENSES'
 if (Test-Path -LiteralPath $QtLicenses -PathType Container) {
     Copy-Item -LiteralPath $QtLicenses -Destination (Join-Path $Notices 'Qt-LICENSES') -Recurse
 }
+# Include available Python and PyInstaller notices; publication remains pending review.
+$PythonRoot = (& $Python -c 'import sys; print(sys.base_prefix)' | Select-Object -First 1)
+$PythonLicense = Join-Path $PythonRoot 'LICENSE.txt'
+if (Test-Path -LiteralPath $PythonLicense -PathType Leaf) {
+    Copy-Item -LiteralPath $PythonLicense -Destination (Join-Path $Notices 'Python-LICENSE.txt')
+}
+$PyInstallerNotices = @(& $Python -c "import importlib.metadata as m; d=m.distribution('pyinstaller'); print(*[str(d.locate_file(f)) for f in d.files if 'license' in f.name.lower() or 'copying' in f.name.lower()], sep=chr(10))")
+$Index = 0
+foreach ($Notice in $PyInstallerNotices) {
+    if ($Notice -and (Test-Path -LiteralPath $Notice -PathType Leaf)) {
+        $Index++
+        Copy-Item -LiteralPath $Notice -Destination (Join-Path $Notices "PyInstaller-$Index-$(Split-Path -Leaf $Notice)")
+    }
+}
 Copy-Item -LiteralPath (Join-Path $Source 'docs\PORTABLE_README.txt') -Destination (Join-Path $Bundle 'START_HERE.txt')
-@('CPU proof-of-work and localhost protocol tests passed.',
-  'Packaged CPU CLI benchmark passed.',
+@('CPU proof-of-work, exact GPU kernel CPU-shim reference fixtures, hardware counter and multi-device inventory fixtures, and localhost protocol tests passed.',
+  'Experimental GPU self-check, bounded benchmark, telemetry guard, adaptive dispatch policy and parallel verifier fixtures included; no physical GPU execution or mining performed by Windows CI.',
+  'Packaged Hardware page verified start-disabled benchmark controls, entry parser fixtures and explicit local OpenCL inventory query; no GPU calculation or network discovery.',
+  'Packaged CPU CLI benchmark and bounded parallel test passed.',
+  'Packaged GUI CPU session started explicitly, measured completed hashes, stopped and reset Start/Stop controls.',
   'Packaged Qt GUI offscreen startup and CPU benchmark passed.',
+  'Packaged protocol helper subscribed and submitted one independently checked fixture share on localhost.',
+  'All four published connection presets and a custom CPU preset verified offline; network actions inactive at startup.',
+  'Packaged diagnostic helper --help launched offline; mock-pool authorization used empty password.',
   'No public testnet connection or Windows desktop visual inspection was performed.',
   'Unsigned internal development build; formal distribution license review pending.') |
   Set-Content -LiteralPath (Join-Path $Bundle 'VALIDATION.txt') -Encoding UTF8

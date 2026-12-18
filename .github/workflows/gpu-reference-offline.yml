@@ -1,0 +1,40 @@
+name: PrimMiner GPU reference fixtures (offline)
+"on":
+  workflow_dispatch:
+  push:
+    branches: [gpu-reference-0.4.4, gpu-benchmark-0.4.5, gpu-monitoring-0.4.6, gpu-optimization-0.4.7, gpu-parallel-verification-0.4.8]
+    paths:
+      - ".github/workflows/gpu-reference-offline.yml"
+      - "src/core/**"
+      - "tests/**"
+      - "CMakeLists.txt"
+permissions:
+  contents: read
+jobs:
+  host-reference:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Linux CPU OpenCL fixture runtime and OpenSSL headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pocl-opencl-icd
+          cmake -S . -B build-core -DPRIMMINER_DESKTOP=OFF -DPRIMMINER_TEST_CPU_OPENCL_RUNTIME=ON -DCMAKE_BUILD_TYPE=Release
+      - name: Configure macOS native reference
+        if: runner.os == 'macOS'
+        run: |
+          if ! brew list --versions openssl@3; then brew install openssl@3; fi
+          cmake -S . -B build-core -DPRIMMINER_DESKTOP=OFF -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" -DCMAKE_BUILD_TYPE=Release
+      - name: Build offline reference tools
+        run: cmake --build build-core --config Release --parallel 2
+      - name: Run bounded synthetic digests, verified benchmark and localhost protocol fixtures
+        run: ctest --test-dir build-core -C Release --output-on-failure

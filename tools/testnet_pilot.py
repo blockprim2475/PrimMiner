@@ -3,6 +3,7 @@
 No mainnet mode, default endpoint, private keys, background mining, or retries.
 """
 import argparse
+import hashlib
 import json
 import re
 import secrets
@@ -14,38 +15,54 @@ from stratum import Session, share_target
 
 
 def valid_worker(value):
-    # Verify Bech32/Bech32m checksum and the observed 'zv' HRP. This is not
-    # an assertion of network identity or ownership; verify address in wallet.
-    address, dot, worker = value.partition('.')
-    if not re.fullmatch(r'[a-z0-9]{8,90}', address) or not address.startswith('zv1'):
+    """Checksum/format validation only. Ownership is checked outside this app."""
+    if not isinstance(value,str):
         return False
+    address, dot, worker = value.partition('.')
     if dot and not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', worker):
         return False
-    alphabet='qpzry9x8gf2tvdw0s3jn54khce6mua7l'
-    try:
-        values=[alphabet.index(c) for c in address[3:]]
-    except ValueError:
+    if address.startswith('zv1'):
+        # Node uses the same HRP on mainnet and testnet; v0 only is supported
+        # here. Never classify the network solely by this string.
+        if not re.fullmatch(r'[a-z0-9]{8,90}',address):
+            return False
+        alphabet='qpzry9x8gf2tvdw0s3jn54khce6mua7l'
+        try:
+            values=[alphabet.index(c) for c in address[3:]]
+        except ValueError:
+            return False
+        if len(values)<8 or values[0]!=0:
+            return False
+        chk=1
+        for v in [ord(c)>>5 for c in 'zv']+[0]+[ord(c)&31 for c in 'zv']+values:
+            top=chk>>25; chk=((chk&0x1ffffff)<<5)^v
+            for i,g in enumerate([0x3b6a57b2,0x26508e6d,0x1ea119fa,0x3d4233dd,0x2a1462b3]):
+                if (top>>i)&1: chk ^= g
+        if chk!=1:
+            return False
+        acc=bits=0; program=[]
+        for v in values[1:-6]:
+            acc=(acc<<5)|v; bits+=5
+            while bits>=8:
+                bits-=8; program.append((acc>>bits)&255)
+            acc &= (1<<bits)-1
+        return bits<5 and acc==0 and len(program) in (20,32)
+
+    # ZEEVTest.cs: PUBKEY_ADDRESS=66, SCRIPT_ADDRESS=127; both use a
+    # 20-byte hash and Base58Check checksum. Hashes.Hash256 in this chain
+    # is *double SHA3-256*, not Bitcoin double SHA256.
+    alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+    if not 26<=len(address)<=35 or any(c not in alphabet for c in address):
         return False
-    if len(values) < 8 or values[0]>16:
+    n=0
+    for c in address:
+        n=n*58+alphabet.index(c)
+    prefix_zeros=len(address)-len(address.lstrip('1'))
+    decoded=bytes(prefix_zeros)+n.to_bytes((n.bit_length()+7)//8,'big')
+    if len(decoded)!=25 or decoded[0] not in (66,127):
         return False
-    chk=1
-    for v in [ord(c)>>5 for c in 'zv']+[0]+[ord(c)&31 for c in 'zv']+values:
-        top=chk>>25; chk=((chk&0x1ffffff)<<5)^v
-        for i,g in enumerate([0x3b6a57b2,0x26508e6d,0x1ea119fa,0x3d4233dd,0x2a1462b3]):
-            if (top>>i)&1: chk ^= g
-    version=values[0]
-    if chk != (1 if version==0 else 0x2bc830a3):
-        return False
-    # SegWit convertbits: reject nonzero or excessive trailing pad bits.
-    acc=bits=0; program=[]
-    for v in values[1:-6]:
-        acc=(acc<<5)|v; bits+=5
-        while bits>=8:
-            bits-=8; program.append((acc>>bits)&255)
-        acc &= (1<<bits)-1
-    if bits>=5 or acc or not 2<=len(program)<=40:
-        return False
-    return version!=0 or len(program) in (20,32)
+    payload,checksum=decoded[:-4],decoded[-4:]
+    return hashlib.sha3_256(hashlib.sha3_256(payload).digest()).digest()[:4]==checksum
 
 
 def config(args):
@@ -54,8 +71,12 @@ def config(args):
     if not re.fullmatch(r'[A-Za-z0-9.-]{1,253}',args.host) or args.host.startswith('.') or not 1<=args.port<=65535:
         raise ValueError('specify a hostname or IPv4 address and valid port, not a URL')
     if args.mode=='pilot':
+        if not getattr(args,'confirm_payout',False):
+            raise ValueError('explicit --confirm-payout is required: independently verify testnet wallet ownership and pool multiplier')
+        if args.host.lower().rstrip('.')=='testpool.zeevcoin.com' and args.port!=13037:
+            raise ValueError('this bounded CPU pilot only uses the published CPU listener (13037); other published profiles are probe-only')
         if not args.worker or not valid_worker(args.worker):
-            raise ValueError('pilot requires a valid zv Bech32/Bech32m payout address, optionally .worker')
+            raise ValueError('pilot requires a checksummed ZEEV testnet Base58 or zv1 witness v0 payout address, optionally .worker')
         if not args.core or not Path(args.core).is_file():
             raise ValueError('pilot requires the built primminer-cli executable path')
         if not 1<=args.hash_limit<=1000000 or not 1<=args.batch<=50000:
@@ -79,6 +100,7 @@ def main():
     p.add_argument('--host',required=True);p.add_argument('--port',required=True,type=int)
     p.add_argument('--transport',choices=['tls','tcp'],default='tls')
     p.add_argument('--confirm-testnet',action='store_true',help='operator confirmed this is a testnet listener')
+    p.add_argument('--confirm-payout',action='store_true',help='independently verified payout address in your own testnet wallet and pool CPU multiplier')
     p.add_argument('--worker',help='testnet payout address, optionally .worker; not a private key')
     p.add_argument('--core',help='path to built primminer-cli executable')
     p.add_argument('--multiplier',type=float,default=1.0,help='source default 1.0; confirm deployed pool settings')

@@ -1,0 +1,34 @@
+#include "gpu_selfcheck.hpp"
+#include <iostream>
+#include <cmath>
+#include <algorithm>
+#include <thread>
+int main(){
+    auto r=primminer::detail::opencl_cpu_fixture();
+    std::cout<<"CPU OpenCL fixture device: "<<r.device<<"\n"<<r.message<<"\nVerified fixture digests: "<<r.verified_hashes<<"\n";
+    // Explicitly invoked only on an installed CPU OpenCL runtime. A skipped or
+    // unavailable runtime does not count as a validation success.
+    if(r.state!=primminer::GpuSelfcheckResult::State::Passed||r.verified_hashes!=68)return 1;
+    auto b=primminer::detail::opencl_cpu_benchmark_fixture();
+    std::cout<<"Bounded CPU OpenCL benchmark fixture: "<<b.device<<"\n"<<b.message
+             <<"\nVerified self-check digests: "<<b.verified_hashes<<"\nVerified benchmark digests: "<<b.verified_benchmark_hashes<<"\n";
+    if(!(b.state==primminer::GpuSelfcheckResult::State::Passed&&b.verified_hashes==68&&
+      b.verified_benchmark_hashes==primminer::gpu_benchmark_hashes&&std::isfinite(b.dispatch_read_seconds)&&
+      b.dispatch_read_seconds>0&&b.benchmark_wall_seconds>=b.dispatch_read_seconds))return 1;
+    for(unsigned requested:{1u,2u,4u}){
+        auto p=primminer::detail::opencl_cpu_persistent_fixture(requested);
+        std::cout<<"Fixed persistent-buffer CPU OpenCL fixture: "<<p.device<<"\n"<<p.message
+                 <<"\nRequested/effective verification workers: "<<requested<<"/"<<p.monitored_verification_workers
+                 <<"\nVerified self-check digests: "<<p.verified_hashes
+                 <<"\nVerified persistent digests: "<<p.verified_monitored_hashes
+                 <<"\nCompleted persistent batches: "<<p.monitored_batches
+                 <<"\nLargest batch: "<<p.monitored_largest_batch<<"\n";
+        if(!(p.state==primminer::GpuSelfcheckResult::State::Passed&&p.verified_hashes==68&&
+          p.verified_monitored_hashes==7807&&p.monitored_batches==5&&p.monitored_largest_batch==4096&&
+          p.monitored_requested_workers==requested&&
+          p.monitored_verification_workers==std::min(requested,std::max(1u,std::thread::hardware_concurrency()))&&
+          p.monitored_dispatch_read_seconds>0&&p.monitored_cpu_verify_seconds>0&&
+          p.monitored_seconds>=p.monitored_dispatch_read_seconds+p.monitored_cpu_verify_seconds))return 1;
+    }
+    return 0;
+}

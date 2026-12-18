@@ -1,6 +1,6 @@
-# PrimMiner 0.3.3-dev — Windows Portable Build Preparation
+# PrimMiner 0.4.8-alpha — parallel CPU digest verification
 
-Published identity: **PrimMiner by BlockPrim**. This patch derives from PrimMiner 0.3.2 and adds Windows x64 desktop packaging and a GUI smoke-test mode. The $4.95 Heritage Collection pricing is unchanged. The mining engine and testnet protocol remain unchanged. This is a developer source package, **not** a production miner or a compiled desktop installer. The 0.3.0 public accepted-share milestone remains open. All automated tests in this package used local fixtures on Linux, not the public testnet.
+Published identity: **PrimMiner by BlockPrim**. The 0.4.7-alpha physical GTX 1080 Ti high-intensity diagnostic verified 1,048,576 digests in 4.32 seconds (242,637.42 verified H/s); serial CPU verification occupied about 96% of the measured loop. This developer alpha introduces opt-in one, two or four CPU verification workers and a reusable, bounded worker pool. Every output digest still receives the independent CPU reference comparison. The fixed reference benchmark, device identity check, temperature cutoff, monitored workload bounds and no-network behavior are retained. See [parallel verification and physical baseline](docs/GPU_PARALLEL_VERIFICATION_0.4.8.md), [GPU optimization](docs/GPU_OPTIMIZATION_0.4.7.md), [monitoring](docs/GPU_MONITORING_0.4.6.md), [GPU benchmark notes](docs/GPU_BENCHMARK_0.4.5.md), [GPU reference diagnostic](docs/GPU_REFERENCE_0.4.4.md), [local hardware notes](docs/LOCAL_HARDWARE_0.4.3.md), and [profile and pilot gates](docs/TESTNET_PILOT_0.4.1.md). No live GPU mining, sustained mining, writable thermal controls or verified payouts.
 
 ## Product direction
 
@@ -8,9 +8,10 @@ Published identity: **PrimMiner by BlockPrim**. This patch derives from PrimMine
 - The publisher identity in this development source is BlockPrim; this is not a published software release.
 
 - Windows, macOS and Linux are equal development targets.
+- PrimMiner is the standalone consumer application for one local computer, including future multiple local devices. Fleet management is a separate planned commercial product, PrimMiner Fleet. There is no remote discovery, control, fleet licensing or warehouse management in PrimMiner.
 - PrimMiner Community Edition by BlockPrim is free, intended to be open source, with no developer mining fee, hidden mining, ads, subscriptions or paid mining functionality.
 - The approved Copper Dark design is the sole standard interface. The updated dashboard design preview is delivered separately; its mining figures are illustrative and not test measurements.
-- The optional Heritage Collection is one $4.95 USD purchase for the entire library, direct download. No individual purchases, recurring charges or functional restrictions. Theme import, visual assets and storefront are future work. Copper Light is no longer offered in the Settings selector.
+- The optional Heritage Collection is one $4.95 USD purchase for the entire library, direct download. Other future premium interfaces are $9.95 each; no recurring charges or functional restrictions. Theme import, visual assets and storefront are future work. Copper Light is no longer offered in the Settings selector.
 - The app never needs private wallet keys. This build is not a wallet.
 
 ## 1. Build the offline reference engine and run tests
@@ -23,29 +24,31 @@ cmake --build build-core --config Release
 ctest --test-dir build-core -C Release --output-on-failure
 ```
 
-`build-core/primminer-cli benchmark` runs a bounded, CPU-only offline benchmark. On Windows multi-config generators the executable is `build-core/Release/primminer-cli.exe`. This does not submit shares or earn coins. Other offline commands: `prepared-share HEX`, `handshake-share HEX`, `node-share HEX`, `scan-node HEX TARGET LIMIT [START]`. `scan-node` handles up to 50,000 hashes per invocation and rejects wraparound.
+`build-core/primminer-cli benchmark` runs a bounded, CPU-only offline benchmark. On Windows multi-config generators the executable is `build-core/Release/primminer-cli.exe`. This does not submit shares or earn coins. For a bounded parallel test: `primminer-cli cpu-test 1 2 10000` (seconds, workers, maximum hashes). Read-only local GPU inventory: `primminer-cli gpu-inventory`. Explicit developer-only device test: `primminer-cli gpu-selfcheck 1` (one-based entry from a fresh complete inventory; launches only 68 fixed synthetic digests on one device, then checks every digest against the CPU reference). A further bounded command, `primminer-cli gpu-benchmark 1`, first performs the 68-digest self-check, then measures 4096 hashes and validates every digest. Read-only NVIDIA sensors: `primminer-cli gpu-telemetry 1`. Bounded monitored test: `primminer-cli gpu-monitored-test 1 5 3 2` (entry, seconds 1–10, intensity 1–3, optional verification workers 1/2/4; default 1, capped by reported logical CPUs); it requires exact NVML device identity and valid temperature below 75 C throughout. The cutoff is not a hardware safety guarantee. No GPU mining or network connection. Other offline commands: `prepared-share HEX`, `handshake-share HEX`, `node-share HEX`, `scan-node HEX TARGET LIMIT [START]`. `scan-node` handles up to 50,000 hashes per invocation and rejects wraparound.
 
 ## 2. Testnet diagnostic (developer-only)
 
-`tools/testnet_pilot.py` is a manually invoked, bounded, cross-platform Python protocol harness using the built C++ reference executable. It has no default endpoint, no mainnet mode, no automatic start, no repeated submission and no private-key inputs. **Do not run against an unverified pool.** The `--confirm-testnet` flag is operator attestation, not cryptographic proof of network identity. The actual testnet Stratum hostname, port and transport must be obtained from the pool operator. A website URL alone is not a Stratum listener. No public pool was contacted for testing this build.
+`tools/testnet_pilot.py` is a manually invoked, bounded, cross-platform Python protocol harness using the built C++ reference executable. It has no default endpoint, no mainnet mode, no automatic start, no repeated submission and no private-key inputs. **Do not run against an unverified pool.** The `--confirm-testnet` flag is operator attestation, not cryptographic proof of network identity. The pool operator publishes the TCP listeners at https://testpool.zeevcoin.com/connect.html. Verify the current settings before use. A website URL alone is not a Stratum listener. No public pool was contacted for testing this build.
+
+In the packaged Windows build, open **Pools**, select the ZEEV testnet CPU profile (13037), confirm the endpoint and choose **Probe pool**. GPU and ASIC profiles (13038–13040) are probe-only. A successful probe is required before the GUI permits the bounded CPU pilot. For that test, enter your public testnet payout address and operator-confirmed multiplier, and separately confirm payout ownership. Reconfirm testnet status before each operation. The probe does not authorize or submit shares. CLI equivalents follow.
 
 Read-only subscription probe (no authorization or share submission):
 
 ```
-python tools/testnet_pilot.py probe --host CONFIRMED_HOST --port CONFIRMED_PORT --transport tls --confirm-testnet
+python tools/testnet_pilot.py probe --host testpool.zeevcoin.com --port 13037 --transport tcp --confirm-testnet
 ```
 
 Pilot example (one possible share maximum, only after the probe and configuration are verified; replace all uppercase placeholders):
 
 ```
-python tools/testnet_pilot.py pilot --host CONFIRMED_HOST --port CONFIRMED_PORT --transport tls --confirm-testnet --worker TESTNET_ADDRESS.worker --core PATH_TO_BUILT_CLI --multiplier 1 --hash-limit 50000
+python tools/testnet_pilot.py pilot --host testpool.zeevcoin.com --port 13037 --transport tcp --confirm-testnet --confirm-payout --worker TESTNET_ADDRESS.worker --core PATH_TO_BUILT_CLI --multiplier 1 --hash-limit 50000
 ```
 
-Use `--transport tcp` only for a confirmed plaintext testnet listener. TLS performs standard certificate and hostname verification; no insecure override. `--worker` accepts a lowercase `zv` Bech32/Bech32m witness address with optional worker suffix; this is only a syntactic checksum check, not proof of network identity or payout ownership. Verify the address in the testnet wallet first. `--multiplier 1` is the inspected source default; deployed configuration could differ. Maximum 1,000,000 hashes per pilot, at most one submitted share; a successful response is recorded, but a missing/ambiguous response is not retried. At ordinary pool difficulties, this small CPU workload may find no candidate at all. This tool is not a continuous miner and has no thermal control. See `docs/TESTNET_READINESS_0.3.0.md` for protocol behavior, assumptions, test evidence and remaining gates.
+Use `--transport tcp` only for a confirmed plaintext testnet listener. TLS performs standard certificate and hostname verification; no insecure override. `--worker` accepts testnet Base58Check (double SHA3-256 checksum, versions 66/127) or lowercase `zv1` witness-v0 Bech32 with optional worker suffix; this is only a checksum/format check, not proof of wallet ownership. The witness prefix is shared with mainnet. The pool source currently reports authorization independently of its address-validation result; verify the deployed version and your address with the operator. Verify the address in the testnet wallet first. `--multiplier 1` is the inspected source default; deployed configuration could differ. Maximum 1,000,000 hashes per pilot, at most one submitted share; a successful response is recorded, but a missing/ambiguous response is not retried. At ordinary pool difficulties, this small CPU workload may find no candidate at all. This tool is not a continuous miner and has no thermal control. See `docs/TESTNET_READINESS_0.3.0.md` for protocol behavior, assumptions, test evidence and remaining gates.
 
 ## 3. Windows portable build
 
-See `docs/WINDOWS_PORTABLE.md` for the native Windows build, package and validation workflow. A Windows CI run is required to create the actual executable. The source package itself is not runnable.
+See `docs/WINDOWS_PORTABLE.md` for the native Windows build, package and validation workflow. A successful Windows CI run creates the portable ZIP; the source package itself is not runnable. The validated 0.3.3 Windows portable package remains the stable developer baseline.
 
 ## 4. Build desktop source
 
@@ -57,16 +60,16 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Launch `PrimMiner` (macOS `.app`; Windows `Release/PrimMiner.exe` for multi-config). Qt and CMake are not installed in the current development environment, so the graphical source and CMake configuration have not been compiled or runtime-tested. The CLI and test executable were built directly with GCC, and all offline regression suites passed (see `docs/WINDOWS_PREPARATION_TEST_RESULTS.txt`). The desktop shell still performs an offline benchmark only; the separate Python pilot is not wired into it. The GUI uses a neutral text wordmark, PrimMiner by BlockPrim, pending any formal logo artwork. Packaging, code signing, GPU/ASIC support and the Heritage library are not implemented. No graphical values are fabricated.
+Launch `PrimMiner` (macOS `.app`; Windows `Release/PrimMiner.exe` for multi-config). The diagnostic panel is compiled cross-platform, but the standalone helper is currently packaged only for Windows; the CLI harness remains available for source testing on other operating systems. Core vector, session and localhost protocol tests are release gates. Windows packaging and GUI testing are CI gates; real desktop visual inspection and live testnet acceptance are still required. No graphical values are fabricated.
 
 ## Source structure
 
-- `src/core`: reference proof of work, bounded CPU scan and CLI
+- `src/core`: reference proof of work, bounded parallel CPU scan, CPU session and CLI
 - `src/app`: Qt desktop shell and Copper Dark appearance
 - `tools`: protocol reference and explicit testnet diagnostic
 - `tests`: offline vectors, independent mock-pool verification, diagnostic tests
 - `docs`: design reference, pinned upstream sources, release gates and test evidence
-- `.github/workflows`: proposed three-platform core CI (not executed remotely)
+- `.github/workflows`: three-platform core CI and Windows portable CI
 - `third_party`: HS-Miner MIT notice
 
 Publisher and licensing: PrimMiner by BlockPrim. PrimMiner Community Edition is free; the optional Heritage Collection is $4.95 USD for the full direct-download library. See `docs/PUBLISHER_AND_LICENSING.md` for the current product and licensing status. HS-Miner-derived material retains its MIT notice. New project code is proposed MIT; owner should confirm before publishing. OpenSSL and Qt retain their respective licenses. No upstream GitHub repositories were modified.

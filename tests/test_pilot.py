@@ -1,5 +1,6 @@
 """0.3 readiness tests. All sockets are local; no live shares or addresses."""
 import hashlib
+import os
 import json
 import socket
 import subprocess
@@ -13,6 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from stratum import Session, Job, DIFF1, share_digest
 from testnet_pilot import config, valid_worker
 CORE=sys.argv.pop(1)
+PILOT_PREFIX=[os.environ['PRIMMINER_PILOT_EXE']] if os.environ.get('PRIMMINER_PILOT_EXE') else [sys.executable,str(Path(__file__).resolve().parents[1]/'tools/testnet_pilot.py')]
 FIELDS=['pilot-a',bytes(range(32)).hex(),bytes(range(32,64)).hex(),bytes(range(64,96)).hex(),'00'*32,'00'*32,'00000002','1d00ffff','6553f100']
 EXTRA=bytes.fromhex('11223344')
 
@@ -44,6 +46,24 @@ class Tests(unittest.TestCase):
             self.assertNotEqual(subprocess.run([CORE,'scan-node',raw.hex(),'ff'*32,limit,start],capture_output=True).returncode,0)
         out=json.loads(subprocess.check_output([CORE,'scan-node',raw.hex(),'ff'*32,'1','4294967295'],text=True))
         self.assertEqual(out['nonce'],4294967295)
+    def test_parallel_cli_reference(self):
+        job=Job.parse(FIELDS);start=431;count=121
+        raw=job.node_header(EXTRA,bytes(4),0)
+        # Choose the minimum digest across a deterministic interval; this
+        # requires agreement across partitions and exact accounting.
+        expected=min((share_digest(job.prepared(EXTRA,bytes(4),n)),n) for n in range(start,start+count))
+        for workers in (1,2,4,9):
+            r=json.loads(subprocess.check_output([CORE,'scan-node-parallel',raw.hex(),expected[0].hex(),str(count),str(start),str(workers)],text=True))
+            self.assertEqual(r['nonce'],expected[1])
+            self.assertEqual(r['digest'],expected[0].hex())
+            self.assertEqual(r['attempted'],count)
+            self.assertTrue(1<=r['workers']<=workers)
+            self.assertGreater(r['hashes_per_second'],0)
+        no=json.loads(subprocess.check_output([CORE,'scan-node-parallel',raw.hex(),'00'*32,str(count),str(start),'4'],text=True))
+        self.assertIsNone(no['nonce']);self.assertEqual(no['attempted'],count)
+        for limit,offset,workers in [('0','0','1'),('50001','0','2'),('2','4294967295','2'),('1','0','0'),('1','0','33')]:
+            r=subprocess.run([CORE,'scan-node-parallel',raw.hex(),'ff'*32,limit,offset,workers],capture_output=True)
+            self.assertNotEqual(r.returncode,0)
     def test_bech32_and_confirmation(self):
         addr=address_fixture();self.assertTrue(valid_worker(addr));self.assertTrue(valid_worker(addr+'.test'))
         for bad in ['bad','zv1invalid',addr[:-1]+('q' if addr[-1]!='q' else 'p'),addr+'.a.b',addr.upper()]:self.assertFalse(valid_worker(bad))
@@ -52,6 +72,33 @@ class Tests(unittest.TestCase):
         args.confirm_testnet=True;config(args)
         args.host='https://example.com'
         with self.assertRaises(ValueError):config(args)
+    def test_testnet_base58_and_payout_gate(self):
+        # Synthetic fixtures only, deliberately not supplied as user addresses.
+        def b58(version, hash_function=hashlib.sha3_256):
+            raw=bytes([version])+bytes(range(20))
+            raw+=hash_function(hash_function(raw).digest()).digest()[:4]
+            n=int.from_bytes(raw,'big'); out=''
+            alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+            while n:
+                n,rem=divmod(n,58);out=alphabet[rem]+out
+            return out
+        for version in (66,127):
+            address=b58(version)
+            self.assertTrue(valid_worker(address))
+            self.assertTrue(valid_worker(address+'.fixture'))
+            self.assertFalse(valid_worker(address[:-1]+('2' if address[-1]=='1' else '1')))
+            self.assertFalse(valid_worker(b58(version,hashlib.sha256)))
+        for version in (80,142,125):
+            self.assertFalse(valid_worker(b58(version)))
+        args=SimpleNamespace(confirm_testnet=True,confirm_payout=False,host='testpool.zeevcoin.com',port=13037,
+            mode='pilot',worker=b58(66),core=CORE,hash_limit=10,batch=10,multiplier=1)
+        with self.assertRaisesRegex(ValueError,'confirm-payout'):config(args)
+        args.confirm_payout=True;config(args)
+        for port in (13038,13039,13040):
+            args.port=port
+            with self.assertRaisesRegex(ValueError,'CPU listener'):config(args)
+        args.mode='probe';config(args)
+        args.mode='pilot';args.host='127.0.0.1';config(args)
     def session(self,a):
         s=Session(a);s.extra1=EXTRA;s.authorized=True;s.job=Job.parse(FIELDS);s.difficulty=1e-14
         return s
@@ -124,7 +171,7 @@ class Tests(unittest.TestCase):
                         send({'method':'mining.set_difficulty','params':[1e-14],'id':None});send({'method':'mining.notify','params':FIELDS,'id':None})
                         if mode=='probe':
                             assert self.rfile.read(1)==b'';return
-                        q=recv('mining.authorize');assert q['params']==[address,'x'];send({'id':q['id'],'result':True,'error':None})
+                        q=recv('mining.authorize');assert q['params']==[address,''];send({'id':q['id'],'result':True,'error':None})
                         q=recv('mining.submit');worker,jid,extra2,ntime,nonce=q['params'];assert worker==address and jid==FIELDS[0] and ntime==FIELDS[-1]
                         assert len(bytes.fromhex(extra2))==4 and len(nonce)==8
                         # Independent fixture digest, not the client Job implementation.
@@ -137,10 +184,10 @@ class Tests(unittest.TestCase):
                         assert self.rfile.read(1)==b''
                     except Exception as e:errors.append(e)
             with socketserver.TCPServer(('127.0.0.1',0),Handler) as pool:
-                pool.timeout=5;thread=threading.Thread(target=pool.handle_request,daemon=True);thread.start()
-                cmd=[sys.executable,str(Path(__file__).resolve().parents[1]/'tools/testnet_pilot.py'),mode,'--host','127.0.0.1','--port',str(pool.server_address[1]),'--transport','tcp','--confirm-testnet']
-                if mode=='pilot':cmd+=['--worker',address,'--core',CORE,'--hash-limit','10']
-                r=subprocess.run(cmd,capture_output=True,text=True,timeout=10);thread.join(6)
+                pool.timeout=20;thread=threading.Thread(target=pool.handle_request,daemon=True);thread.start()
+                cmd=PILOT_PREFIX+[mode,'--host','127.0.0.1','--port',str(pool.server_address[1]),'--transport','tcp','--confirm-testnet']
+                if mode=='pilot':cmd+=['--confirm-payout','--worker',address,'--core',CORE,'--hash-limit','10']
+                r=subprocess.run(cmd,capture_output=True,text=True,timeout=25);thread.join(6)
                 self.assertFalse(thread.is_alive());self.assertEqual(errors,[]);self.assertEqual(r.returncode,0,r.stderr)
                 result=json.loads(r.stdout)
                 if mode=='probe':self.assertFalse(result['submitted']);self.assertEqual(messages,['mining.subscribe'])

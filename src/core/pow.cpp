@@ -4,6 +4,9 @@
 #include <bit>
 #include <chrono>
 #include <stdexcept>
+#include <thread>
+#include <exception>
+#include <limits>
 namespace zeev {
 namespace {
 constexpr std::uint64_t iv[8]={0x6a09e667f3bcc908ULL,0xbb67ae8584caa73bULL,0x3c6ef372fe94f82bULL,0xa54ff53a5f1d36f1ULL,0x510e527fade682d1ULL,0x9b05688c2b3e6c1fULL,0x1f83d9abfb41bd6bULL,0x5be0cd19137e2179ULL};
@@ -44,5 +47,86 @@ Hash share_hash(const Work& work,WorkFormat format){
  auto left=blake2b(share,64);auto right=sha3(concat(share,std::span(pad).first(8)));auto digest=blake2b(concat(concat(left,pad),right),32);Hash out{};std::copy(digest.begin(),digest.end(),out.begin());return out;
 }
 void set_nonce(Work& w,std::uint32_t n){for(int i=0;i<4;++i)w[i]=static_cast<std::uint8_t>(n>>(8*i));}
+ParallelScanResult scan_prepared_parallel(const Work& prepared,const Hash& target,
+    std::uint32_t start,std::uint32_t count,unsigned requested_workers) {
+    if(count<1||count>50000)throw std::invalid_argument("scan limit 1..50000");
+    if(requested_workers<1||requested_workers>32)throw std::invalid_argument("worker count 1..32");
+    if(std::uint64_t(start)+count>std::uint64_t(std::numeric_limits<std::uint32_t>::max())+1)
+        throw std::invalid_argument("nonce range wraps");
+    const unsigned detected=std::max(1u,std::thread::hardware_concurrency());
+    // Never request more workers than the OS reports or more than hashes.
+    const unsigned workers=std::min({requested_workers,detected,unsigned(count)});
+    struct Partial {
+        std::optional<std::uint32_t> nonce;
+        Hash digest{};
+        std::uint32_t attempted{};
+        std::exception_ptr failure;
+    };
+    std::vector<Partial> parts(workers);
+    const auto begun=std::chrono::steady_clock::now();
+    // Each thread owns its work buffer and result slot. No shared hash context.
+    // Joining before aggregation also ensures no result is read while written.
+    {
+        std::vector<std::jthread> threads;
+        threads.reserve(workers);
+        for(unsigned worker=0;worker<workers;++worker){
+            threads.emplace_back([&,worker]{
+                auto& part=parts[worker];
+                try {
+                    auto work=prepared;
+                    const auto first=std::uint64_t(count)*worker/workers;
+                    const auto end=std::uint64_t(count)*(worker+1)/workers;
+                    for(auto offset=first;offset<end;++offset){
+                        const auto nonce=static_cast<std::uint32_t>(std::uint64_t(start)+offset);
+                        set_nonce(work,nonce);
+                        auto digest=share_hash(work,WorkFormat::ZeevPreparedCommit);
+                        ++part.attempted;
+                        if(!part.nonce&&!std::lexicographical_compare(target.begin(),target.end(),digest.begin(),digest.end())){
+                            part.nonce=nonce;
+                            part.digest=digest;
+                        }
+                    }
+                } catch(...) {part.failure=std::current_exception();}
+            });
+        }
+    }
+    ParallelScanResult out;out.workers=workers;
+    for(const auto& part:parts){
+        if(part.failure)std::rethrow_exception(part.failure);
+        out.attempted+=part.attempted;
+        if(part.nonce&&(!out.nonce||*part.nonce<*out.nonce)){
+            out.nonce=part.nonce;out.digest=part.digest;
+        }
+    }
+    if(out.attempted!=count)throw std::logic_error("parallel scan did not cover complete range");
+    out.elapsed_seconds=std::max(std::chrono::duration<double>(std::chrono::steady_clock::now()-begun).count(),1e-9);
+    return out;
+}
+CpuSessionResult run_cpu_session(CpuSessionControl& control, unsigned requested_workers,
+    unsigned seconds, std::uint32_t max_hashes) {
+    if(requested_workers<1||requested_workers>32)throw std::invalid_argument("worker count 1..32");
+    if(seconds<1||seconds>120)throw std::invalid_argument("duration 1..120 seconds");
+    if(max_hashes<1||max_hashes>cpu_session_hash_cap)throw std::invalid_argument("invalid CPU session hash limit");
+    if(control.hashes.load()!=0||control.workers.load()!=0)throw std::invalid_argument("use a fresh session control");
+    using clock=std::chrono::steady_clock;
+    const auto begun=clock::now(),deadline=begun+std::chrono::seconds(seconds);
+    const Work fixture{};const Hash target{};
+    CpuSessionResult result;
+    // Each batch is disjoint. Cancellation and deadlines are checked between
+    // batches; counts reflect completed work, never an estimate.
+    while(true) {
+        if(control.stop_requested.load()){result.end=SessionEnd::Stopped;break;}
+        if(result.hashes>=max_hashes){result.end=SessionEnd::HashLimit;break;}
+        if(clock::now()>=deadline){result.end=SessionEnd::Deadline;break;}
+        auto batch=scan_prepared_parallel(fixture,target,result.hashes,
+            std::min(4096u,max_hashes-result.hashes),requested_workers);
+        result.workers=std::max(result.workers,batch.workers);
+        result.hashes+=batch.attempted;
+        control.workers.store(result.workers);
+        control.hashes.store(result.hashes);
+    }
+    result.elapsed_seconds=std::max(std::chrono::duration<double>(clock::now()-begun).count(),1e-9);
+    return result;
+}
 Benchmark benchmark(std::uint32_t count){if(count<1||count>100000)throw std::invalid_argument("benchmark count outside 1..100000");using clock=std::chrono::steady_clock;Work w{};Benchmark r;auto start=clock::now(),last=start;std::uint32_t prior=0;volatile std::uint8_t sink=0;const auto chunk=std::max(1u,count/30);for(std::uint32_t i=0;i<count;++i){set_nonce(w,i);auto h=share_hash(w,WorkFormat::ZeevPreparedCommit);sink=h[0];if((i+1)%chunk==0||i+1==count){auto now=clock::now();double dt=std::chrono::duration<double>(now-last).count();r.samples.push_back((i+1-prior)/std::max(dt,1e-9));last=now;prior=i+1;}}(void)sink;r.hashes=count;r.hashes_per_second=count/std::max(std::chrono::duration<double>(clock::now()-start).count(),1e-9);return r;}
 }

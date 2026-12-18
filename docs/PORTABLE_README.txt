@@ -1,14 +1,59 @@
-PrimMiner by BlockPrim | 0.3.3-dev | Windows x64
-=================================================
+PrimMiner by BlockPrim | 0.4.8-alpha | Windows x64
+=====================================================
 1. Extract the ENTIRE portable ZIP into a local folder.
-2. Double-click PrimMiner.exe. Keep all DLLs and the platforms folder beside it.
-3. Click Run CPU benchmark. The app shows the measured offline hashrate.
-4. Close PrimMiner when finished. It has no background mining or autostart.
+2. Double-click PrimMiner.exe. Keep all DLLs, diagnostics and platforms folders.
+3. In Mining, choose CPU workers and duration, then click Start CPU test.
+   Stop requests cancellation after the current bounded batch. The hashrate
+   chart, completed hashes, worker count and elapsed time are measured.
+   Quick benchmark retains the short single-thread reference test.
+   Sessions are local-only and stop at the chosen duration (max 120 seconds)
+   or 25 million hashes (the running batch finishes first). No temperature monitoring or throttle.
+   Start conservatively; stop the test if your machine becomes too hot.
+4. Open Hardware to view measured host CPU load and click Discover local GPUs.
+   The optional OpenCL query lists driver-reported entries. Select one and
+   click Run GPU benchmark to perform an explicit local test: 68 verified
+   self-check digests followed by 4096 verified benchmark digests. There
+   are no live jobs, accepted shares or mining rewards. Cancel terminates
+   the helper; a 30-second UI timeout applies. Rediscover for another test.
+   No network discovery or fleet management is included.
+5. Open Pools for developer-only testnet diagnostics. The CPU profile is prefilled with
+   testpool.zeevcoin.com:13037, TCP, as on the pool connection page.
+   GPU/ASIC profiles are probe-only. No network action occurs at startup.
+6. Verify testnet identity, then click Probe pool. It subscribes without
+   authorizing or submitting a share.
+7. For an authorized low-difficulty test, enter your own public testnet payout
+   address, confirm the multiplier and hash budget, reconfirm testnet identity,
+   and independently confirm wallet ownership (payout checkbox),
+   then click Run one-share pilot. No keys or seed phrases. No auto-retry.
+8. Verify any acceptance independently in the pool operator's testnet records.
 
-This unsigned internal developer build is not a production miner: no live
-mining, GPU, payouts, wallet, Heritage theme import, or installer are included.
-No developer mining fees or subscriptions. Copper Dark is included free.
-Heritage Collection: planned $4.95 USD for the entire direct-download library.
-Refer to VALIDATION.txt for the actual checks run. Do not bypass Windows security
-warnings; if blocked, contact the developer and verify the ZIP's SHA256.
-Do not distribute publicly before license review and signing.
+The probe and pilot are explicit, bounded diagnostic actions, not continuous
+mining. A normal pool target may yield no candidate in this CPU budget.
+No background mining, autostart, live GPU/ASIC mining or wallet is provided.
+
+New: Hardware > Read GPU sensors (NVIDIA NVML only; exact device identity required).
+Run monitored test defaults to 5 seconds at low intensity, requires a valid
+temperature below 75 C, and stops scheduling batches at/above that limit or
+if readings disappear. The cutoff is not a hardware safety guarantee. All
+digests are CPU-verified, and no fan, clock or power settings are changed.
+Only the monitored test has the thermal guard; the old benchmark is unchanged.
+0.4.7 reuses buffers and adapts High intensity between 512 and 4096 digests
+per dispatch. Low/Medium retain 128/256 and 10/5 ms pauses. The measured
+loop remains capped at 10 seconds or 1,048,576 verified hashes. Each batch
+finishes before the next; an in-flight driver call can extend total time.
+The summary separates dispatch/read, CPU verification and full-loop rates.
+New in 0.4.8: select CPU verification workers (1, 2 or 4; default 1).
+The worker count is limited to reported logical processors, and every
+digest must still match. CPU temperature is not monitored; start with one
+worker and compare two and four only if the computer remains stable.
+The hash cap and GPU temperature guard are unchanged. The final summary
+reports requested and effective workers, dispatch/read and verification
+rates. A shorter run may indicate the same fixed hash cap was reached.
+See docs/GPU_PARALLEL_VERIFICATION_0.4.8.md in the source repository.
+Copper Dark is included free. No developer mining fees or subscriptions.
+Heritage Collection: planned $4.95 USD entire direct-download library.
+Other future premium interfaces: $9.95 each. Theme import is not implemented.
+
+Refer to VALIDATION.txt for actual tests. This is an unsigned internal alpha.
+Do not bypass Windows security warnings. Verify ZIP SHA256 and contact the
+developer if blocked. Do not distribute publicly before license review/signing.

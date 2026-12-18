@@ -2,6 +2,8 @@
 Pool behavior modeled from Miningcore 084aec5e6b9688fda191d10061481f5188715ee2.
 """
 import hashlib
+import os
+import sys
 import json
 import math
 import re
@@ -53,6 +55,29 @@ def share_target(difficulty, multiplier):
     if type(difficulty) not in (int, float) or type(multiplier) not in (int, float) or not math.isfinite(difficulty) or not math.isfinite(multiplier) or difficulty <= 0 or multiplier <= 0:
         raise ValueError('invalid difficulty or multiplier')
     return min(MAX256, int(DIFF1 * Fraction(str(multiplier)) / Fraction(str(difficulty))))
+
+
+def run_core(args, **kwargs):
+    # PyInstaller's Windows DLL directory can leak into native subprocesses.
+    # Single-threaded pilot: temporarily restore the normal search order.
+    if getattr(sys,'frozen',False) and sys.platform=='win32':
+        import ctypes
+        f=ctypes.windll.kernel32.SetDllDirectoryW
+        if not f(None):
+            raise OSError('cannot reset child DLL search directory')
+        try:
+            return subprocess.run(args, **kwargs)
+        finally:
+            if not f(sys._MEIPASS):
+                raise OSError('cannot restore diagnostic DLL search directory')
+    if getattr(sys,'frozen',False) and sys.platform.startswith('linux'):
+        env=os.environ.copy()
+        if 'LD_LIBRARY_PATH_ORIG' in env:
+            env['LD_LIBRARY_PATH']=env['LD_LIBRARY_PATH_ORIG']
+        else:
+            env.pop('LD_LIBRARY_PATH',None)
+        kwargs['env']=env
+    return subprocess.run(args, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -182,13 +207,13 @@ class Session:
         raise ValueError('too many notifications')
 
     def subscribe(self):
-        result = self.call('mining.subscribe',['PrimMiner/0.3.3-dev'])
+        result = self.call('mining.subscribe',['PrimMiner/0.4.8-alpha'])
         if not isinstance(result,list) or len(result)!=3 or type(result[2]) is not int or result[2]!=4:
             raise ValueError('unsupported subscription result')
         self.extra1 = hx(result[1],4)
 
     def authorize(self, worker):
-        if self.extra1 is None or self.call('mining.authorize',[worker,'x']) is not True:
+        if self.extra1 is None or self.call('mining.authorize',[worker,'']) is not True:
             raise ValueError('authorization failed')
         self.authorized = True
 
@@ -210,7 +235,7 @@ class Session:
             raise ValueError('bounded scan only')
         # C++ reference engine runs a single bounded batch; no GPU or persistent miner.
         raw = job.node_header(self.extra1, extra2, 0)
-        answer = subprocess.run([core,'scan-node',raw.hex(),target.to_bytes(32,'big').hex(),str(limit)],capture_output=True,text=True,check=True,timeout=15)
+        answer = run_core([core,'scan-node',raw.hex(),target.to_bytes(32,'big').hex(),str(limit)],capture_output=True,text=True,check=True,timeout=15)
         output = json.loads(answer.stdout)
         if output['nonce'] is None:
             return {'accepted':False,'attempted':output['attempted'],'reason':'no candidate'}
@@ -249,7 +274,7 @@ class Session:
                 return report('nonce space exhausted')
             target = share_target(diff, multiplier)
             raw = job.node_header(self.extra1, extra2, 0)
-            answer = subprocess.run([core, 'scan-node', raw.hex(), target.to_bytes(32,'big').hex(), str(count), str(start)],capture_output=True,text=True,check=True,timeout=15)
+            answer = run_core([core, 'scan-node', raw.hex(), target.to_bytes(32,'big').hex(), str(count), str(start)],capture_output=True,text=True,check=True,timeout=15)
             output = json.loads(answer.stdout)
             n, tried = output.get('nonce'), output.get('attempted')
             if type(tried) is not int or not 1 <= tried <= count or (n is None and tried != count) or (n is not None and (type(n) is not int or n != start+tried-1)):

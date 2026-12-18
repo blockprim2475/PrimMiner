@@ -1,6 +1,10 @@
 #include "pow.hpp"
 #include <iostream>
 #include <stdexcept>
+#include <algorithm>
+#include <limits>
+#include <thread>
+#include <chrono>
 using namespace zeev;
 void require(bool condition,const char* msg){if(!condition)throw std::runtime_error(msg);}
 int main(){try{Work w{};
@@ -17,4 +21,52 @@ set_nonce(w,0x12345678);require(w[0]==0x78&&w[3]==0x12,"nonce little endian");
 bool rejected=false;try{prepare_node_header(Bytes(235));}catch(const std::invalid_argument&){rejected=true;}require(rejected,"reject bad header size");
 rejected=false;try{unhex("zz");}catch(const std::invalid_argument&){rejected=true;}require(rejected,"reject malformed hex");
 auto r=benchmark(120);require(r.hashes==120&&r.hashes_per_second>0&&!r.samples.empty(),"bounded benchmark");
+// Parallel engine: same independently checked reference hash, deterministic
+// lowest candidate, exact attempt accounting even when target is easy.
+auto prepared=prepare_node_header(raw);
+Hash max_target{};max_target.fill(255);Hash min_target{};
+for(unsigned workers: {1u,2u,4u,9u}){
+ auto easy=scan_prepared_parallel(prepared,max_target,678,41,workers);
+ require(easy.nonce&&*easy.nonce==678&&easy.attempted==41&&easy.workers>=1&&easy.workers<=workers,"parallel easy range");
+ auto one=prepared;set_nonce(one,678);require(easy.digest==share_hash(one,WorkFormat::ZeevPreparedCommit),"parallel digest");
+ auto impossible=scan_prepared_parallel(prepared,min_target,678,41,workers);
+ require(!impossible.nonce&&impossible.attempted==41,"parallel empty range");
+ // Fixture target derived from the minimum of independent sequential nonce digests.
+ Hash target=share_hash(prepared,WorkFormat::ZeevPreparedCommit);
+ std::optional<std::uint32_t> found;Hash expected{};
+ for(std::uint32_t n=9123;n<9224;++n){
+  auto candidate=prepared;set_nonce(candidate,n);auto digest=share_hash(candidate,WorkFormat::ZeevPreparedCommit);
+  if(!std::lexicographical_compare(target.begin(),target.end(),digest.begin(),digest.end())){found=n;expected=digest;break;}
+ }
+ auto scan=scan_prepared_parallel(prepared,target,9123,101,workers);
+ require(scan.nonce==found&&scan.attempted==101&&(!found||scan.digest==expected),"parallel matches sequential reference");
+}
+auto final=scan_prepared_parallel(prepared,max_target,std::numeric_limits<std::uint32_t>::max(),1,32);
+require(final.nonce&&*final.nonce==std::numeric_limits<std::uint32_t>::max()&&final.attempted==1&&final.workers==1,"parallel uint32 boundary");
+for(unsigned bad:{0u,33u}){
+ rejected=false;try{scan_prepared_parallel(prepared,max_target,0,3,bad);}catch(const std::invalid_argument&){rejected=true;}
+ require(rejected,"parallel invalid workers rejected");
+}
+rejected=false;try{scan_prepared_parallel(prepared,max_target,std::numeric_limits<std::uint32_t>::max(),2,2);}catch(const std::invalid_argument&){rejected=true;}require(rejected,"parallel wrap rejected");
+for(unsigned workers:{1u,2u,4u}){
+ CpuSessionControl control;
+ auto session=run_cpu_session(control,workers,10,4207);
+ require(session.hashes==4207&&control.hashes.load()==4207&&session.end==SessionEnd::HashLimit,"exact non-divisible session limit");
+ require(session.workers>=1&&session.workers<=workers&&control.workers.load()==session.workers&&session.elapsed_seconds>0,"session measured metadata");
+}
+CpuSessionControl before;before.stop_requested.store(true);
+auto stopped=run_cpu_session(before,1,1,100);
+require(stopped.hashes==0&&stopped.end==SessionEnd::Stopped,"pre-start cancellation");
+CpuSessionControl during;CpuSessionResult cancelled;std::exception_ptr failure;
+std::jthread background([&]{try{cancelled=run_cpu_session(during,2,10);}catch(...){failure=std::current_exception();}});
+auto timeout=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+while(during.hashes.load()==0&&std::chrono::steady_clock::now()<timeout)
+ std::this_thread::sleep_for(std::chrono::milliseconds(1));
+during.stop_requested.store(true);background.join();if(failure)std::rethrow_exception(failure);
+require(cancelled.hashes>0&&cancelled.hashes==during.hashes.load()&&cancelled.hashes<=cpu_session_hash_cap&&cancelled.end==SessionEnd::Stopped,"in-flight cancellation and count");
+for(unsigned bad:{0u,121u}){
+ CpuSessionControl c;rejected=false;try{run_cpu_session(c,1,bad,1);}catch(const std::invalid_argument&){rejected=true;}require(rejected,"session duration bound");
+}
+{CpuSessionControl c;rejected=false;try{run_cpu_session(c,33,1,1);}catch(const std::invalid_argument&){rejected=true;}require(rejected,"session worker bound");}
+{CpuSessionControl c;rejected=false;try{run_cpu_session(c,1,1,cpu_session_hash_cap+1);}catch(const std::invalid_argument&){rejected=true;}require(rejected,"session hash bound");}
 std::cout<<"All offline reference checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -1,0 +1,38 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <functional>
+#include "gpu_telemetry.hpp"
+namespace primminer {
+struct GpuSelfcheckResult{
+    enum class State{Passed,Unavailable,Failed};
+    State state{State::Unavailable};
+    unsigned verified_hashes{};
+    unsigned verified_benchmark_hashes{};
+    unsigned verified_monitored_hashes{};
+    double monitored_seconds{};
+    double persistent_setup_seconds{},monitored_dispatch_read_seconds{},monitored_cpu_verify_seconds{};
+    unsigned monitored_batches{},monitored_largest_batch{},monitored_requested_workers{},monitored_verification_workers{};
+    bool monitored_hash_cap_reached{};
+    double dispatch_read_seconds{},benchmark_wall_seconds{};
+    std::string device,message;
+};
+// Explicit developer diagnostic. Fixed synthetic inputs, one selected device,
+// 68 digests, compare each against CPU reference. No mining or pool access.
+GpuSelfcheckResult gpu_selfcheck(unsigned one_based_index);
+// A separate fixed 4096-digest benchmark after the 68-digest self-check.
+inline constexpr unsigned gpu_benchmark_hashes=4096;
+inline constexpr unsigned gpu_benchmark_batch=512;
+GpuSelfcheckResult gpu_benchmark(unsigned one_based_index);
+struct GpuTelemetryReport {bool matched{};std::string device,message;GpuTelemetry sample;};
+GpuTelemetryReport gpu_telemetry(unsigned index);
+using MonitorProgress=std::function<void(unsigned,double,const GpuTelemetry&)>;
+GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned intensity,MonitorProgress progress,unsigned verification_workers=1);
+namespace detail {
+// Only used by the optional CPU OpenCL runtime fixture executable.
+// Reports CPU-runtime validation, never physical GPU validation.
+GpuSelfcheckResult opencl_cpu_fixture();
+GpuSelfcheckResult opencl_cpu_benchmark_fixture();
+GpuSelfcheckResult opencl_cpu_persistent_fixture(unsigned verification_workers=1);
+}
+}
