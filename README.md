@@ -1,6 +1,6 @@
-# PrimMiner 0.4.6-alpha — monitored local GPU diagnostics
+# PrimMiner 0.4.7-alpha — bounded GPU engine optimization
 
-Published identity: **PrimMiner by BlockPrim**. The 0.4.5-alpha benchmark was reported successful on a physical NVIDIA GeForce GTX 1080 Ti (68 self-check and 4,096 benchmark digests). This developer alpha retains the fixed benchmark and adds read-only NVIDIA telemetry plus a separately bounded temperature-guarded offline test. No sustained mining, live GPU pool support, writable thermal controls or verified payouts. See [monitoring and physical benchmark record](docs/GPU_MONITORING_0.4.6.md), [GPU benchmark notes](docs/GPU_BENCHMARK_0.4.5.md), [GPU reference diagnostic](docs/GPU_REFERENCE_0.4.4.md), [local hardware notes](docs/LOCAL_HARDWARE_0.4.3.md), and [profile and pilot gates](docs/TESTNET_PILOT_0.4.1.md).
+Published identity: **PrimMiner by BlockPrim**. Three previous monitored tests on a physical NVIDIA GeForce GTX 1080 Ti (0.4.6-alpha) verified 950,528 monitored digests plus 204 self-check digests with no reported mismatches. 0.4.7 retains the fixed reference benchmark and NVIDIA temperature-guarded diagnostic, adding reusable input/output buffers, latency-adaptive high-intensity batches, and separate host dispatch/read and CPU verification timing. No live GPU mining, sustained mining, writable thermal controls or verified payouts. See [GPU optimization and physical baseline](docs/GPU_OPTIMIZATION_0.4.7.md), [monitoring](docs/GPU_MONITORING_0.4.6.md), [GPU benchmark notes](docs/GPU_BENCHMARK_0.4.5.md), [GPU reference diagnostic](docs/GPU_REFERENCE_0.4.4.md), [local hardware notes](docs/LOCAL_HARDWARE_0.4.3.md), and [profile and pilot gates](docs/TESTNET_PILOT_0.4.1.md).
 
 ## Product direction
 

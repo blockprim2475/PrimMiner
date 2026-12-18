@@ -140,12 +140,17 @@ class HardwarePage final : public QWidget {
         }else if(mode==Mode::Monitored){
             ok=baseOk&&output.contains("Monitored offline test completed; all digests matched CPU reference.")&&
                 output.contains("Verified digests: 68\n")&&output.contains("Verified monitored rate:")&&
+                output.contains("Largest batch:")&&output.contains("CPU verification rate:")&&
                 output.contains("Bounded offline sample only");
             status->setText(ok?"Monitored diagnostic completed. Rediscover before another test.":
                 cancelled?"Monitored test cancelled. No result accepted.":timedOut?"Monitored test timed out. No result accepted.":
                 "Monitored test blocked or stopped. No successful result accepted.");
             if(!ok)live->setText("No completed monitored result.");
-            report->setPlainText(inventoryText+"\n\n"+QString::fromUtf8(output));
+            // Put the accepted summary before the detailed samples for easier review.
+            const auto summaryStart=output.indexOf("Monitored offline GPU test:");
+            if(ok&&summaryStart>=0){
+                report->setPlainText(QString::fromUtf8(output.mid(summaryStart))+"\n"+inventoryText+"\n\n"+QString::fromUtf8(output.left(summaryStart)));
+            }else report->setPlainText(inventoryText+"\n\n"+QString::fromUtf8(output));
             gpuEntry->clear();
         }else if(wasBenchmark){
             ok=baseOk&&output.contains("Verified digests: 68\n")&&
@@ -179,7 +184,7 @@ class HardwarePage final : public QWidget {
         if(benchmark){
             if(gpuEntry->currentIndex()<0||(canWork&&!canWork()))return;
             const auto selected=gpuEntry->currentText();
-            const auto message=requested==Mode::Monitored?QString("Run a monitored offline test on %1 for up to %2 seconds (or the fixed hash cap)? Only an exactly matched NVIDIA temperature sensor can authorize work. Stops at 75 C or a missing reading between batches; this is not a hardware safety guarantee. Every synthetic digest is CPU-verified. No network or rewards.").arg(selected).arg(duration->value()):QString("Run a short offline test on %1? The test first verifies 68 fixed digests, "
+            const auto message=requested==Mode::Monitored?QString("Run a monitored offline test on %1 for up to %2 measured seconds (or the fixed hash cap)? High intensity adapts batches up to 4096 digests. Only an exactly matched NVIDIA temperature sensor can authorize work. Stops at 75 C or a missing reading between batches; this is not a hardware safety guarantee. Every synthetic digest is CPU-verified. No network or rewards.").arg(selected).arg(duration->value()):QString("Run a short offline test on %1? The test first verifies 68 fixed digests, "
                 "then measures at most 4096 synthetic hashes in eight bounded batches. Every digest is compared "
                 "with the CPU reference. No share, wallet or pool connection. Temperature guarding is not enabled for this short benchmark; cancel if your computer becomes unstable.").arg(selected);
             QMessageBox confirmation(QMessageBox::Question,"Confirm local GPU benchmark",message,
@@ -229,7 +234,7 @@ public:
         auto* guardRow=new QHBoxLayout;
         telemetry=new QPushButton("Read GPU sensors");guardRow->addWidget(telemetry);
         guardRow->addWidget(new QLabel("Duration (s)"));duration=new QSpinBox;duration->setRange(1,10);duration->setValue(5);guardRow->addWidget(duration);
-        guardRow->addWidget(new QLabel("Intensity"));intensity=new QComboBox;intensity->addItem("Low",1);intensity->addItem("Medium",2);intensity->addItem("High",3);guardRow->addWidget(intensity);
+        guardRow->addWidget(new QLabel("Intensity"));intensity=new QComboBox;intensity->addItem("Low",1);intensity->addItem("Medium",2);intensity->addItem("High",3);intensity->setToolTip("Low: 128 with 10 ms pause. Medium: 256 with 5 ms pause. High: adaptive 512–4096 with no pause. Not a GPU utilization target.");guardRow->addWidget(intensity);
         monitored=new QPushButton("Run monitored test");monitored->setObjectName("primary");guardRow->addWidget(monitored);layout->addLayout(guardRow);
         live=new QLabel;live->setTextFormat(Qt::PlainText);live->setWordWrap(true);live->setObjectName("muted");layout->addWidget(live);
         chart=new GpuSampleChart;layout->addWidget(chart);

@@ -1,4 +1,4 @@
-PrimMiner by BlockPrim | 0.4.6-alpha | Windows x64
+PrimMiner by BlockPrim | 0.4.7-alpha | Windows x64
 =====================================================
 1. Extract the ENTIRE portable ZIP into a local folder.
 2. Double-click PrimMiner.exe. Keep all DLLs, diagnostics and platforms folders.
@@ -36,8 +36,13 @@ Run monitored test defaults to 5 seconds at low intensity, requires a valid
 temperature below 75 C, and stops scheduling batches at/above that limit or
 if readings disappear. The cutoff is not a hardware safety guarantee. All
 digests are CPU-verified, and no fan, clock or power settings are changed.
-Only the new monitored test has the thermal guard; the old benchmark is unchanged.
-See docs/GPU_MONITORING_0.4.6.md in the source repository.
+Only the monitored test has the thermal guard; the old benchmark is unchanged.
+0.4.7 reuses buffers and adapts High intensity between 512 and 4096 digests
+per dispatch. Low/Medium retain 128/256 and 10/5 ms pauses. The measured
+loop remains capped at 10 seconds or 1,048,576 verified hashes. Each batch
+finishes before the next; an in-flight driver call can extend total time.
+The summary separates dispatch/read, CPU verification and full-loop rates.
+See docs/GPU_OPTIMIZATION_0.4.7.md in the source repository.
 Copper Dark is included free. No developer mining fees or subscriptions.
 Heritage Collection: planned $4.95 USD entire direct-download library.
 Other future premium interfaces: $9.95 each. Theme import is not implemented.

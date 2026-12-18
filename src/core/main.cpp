@@ -21,7 +21,17 @@ int main(int argc,char**argv){try{
    std::cout<<std::fixed<<std::setprecision(2)<<"GPU sample: "<<elapsed<<" s | "<<n<<" verified | "<<(elapsed>0?n/elapsed:0)<<" H/s | "<<primminer::format_telemetry(sample)<<"\n"<<std::flush;
   });
   std::cout<<"Monitored offline GPU test: "<<r.device<<"\n"<<r.message<<"\nVerified digests: "<<r.verified_hashes<<"\nVerified monitored digests: "<<r.verified_monitored_hashes<<"\n";
-  if(r.state==primminer::GpuSelfcheckResult::State::Passed)std::cout<<std::fixed<<std::setprecision(2)<<"Verified monitored elapsed: "<<r.monitored_seconds<<" s\nVerified monitored rate: "<<r.verified_monitored_hashes/r.monitored_seconds<<" H/s\nBounded offline sample only; not sustained mining hashrate.\n";
+  if(r.state==primminer::GpuSelfcheckResult::State::Passed){
+   std::cout<<std::fixed<<std::setprecision(2)<<"Verified monitored elapsed: "<<r.monitored_seconds<<" s\nVerified monitored rate: "<<r.verified_monitored_hashes/r.monitored_seconds<<" H/s\n"
+    <<"Completed persistent batches: "<<r.monitored_batches<<"\nLargest batch: "<<r.monitored_largest_batch<<" digests\n"
+    <<"Stop reason: "<<(r.monitored_hash_cap_reached?"Fixed diagnostic hash cap reached":"Duration reached")<<"\n"
+    <<std::setprecision(6)<<"Persistent buffer setup: "<<r.persistent_setup_seconds<<" s (outside measured loop)\n"
+    <<"Dispatch + read time: "<<r.monitored_dispatch_read_seconds<<" s\nCPU verification time: "<<r.monitored_cpu_verify_seconds<<" s\n"
+    <<"Other measured loop time: "<<std::max(0.0,r.monitored_seconds-r.monitored_dispatch_read_seconds-r.monitored_cpu_verify_seconds)<<" s\n"
+    <<std::setprecision(2)<<"Dispatch + read rate: "<<r.verified_monitored_hashes/r.monitored_dispatch_read_seconds<<" H/s (host elapsed, not kernel-only)\n"
+    <<"CPU verification rate: "<<r.verified_monitored_hashes/r.monitored_cpu_verify_seconds<<" H/s\n"
+    <<"Bounded offline sample only; not sustained mining hashrate.\n";
+  }
   return r.state==primminer::GpuSelfcheckResult::State::Passed?0:r.state==primminer::GpuSelfcheckResult::State::Unavailable?3:1;
  }
  if(argc==3&&(std::string(argv[1])=="gpu-selfcheck"||std::string(argv[1])=="gpu-benchmark")){
@@ -72,5 +82,5 @@ int main(int argc,char**argv){try{
   std::cout<<"{\"nonce\":null,\"attempted\":"<<limit<<"}\n";return 0;
  }
  if(argc==3){std::string cmd=argv[1];auto b=zeev::unhex(argv[2]);zeev::Work w{};if(cmd=="node-share")w=zeev::prepare_node_header(b);else if(cmd=="prepared-share"||cmd=="handshake-share"){if(b.size()!=w.size())throw std::invalid_argument("work must be 256 bytes");std::copy(b.begin(),b.end(),w.begin());}else throw std::invalid_argument("unknown command");auto h=zeev::share_hash(w,cmd=="handshake-share"?zeev::WorkFormat::HandshakeMaskHash:zeev::WorkFormat::ZeevPreparedCommit);std::cout<<zeev::hex(h)<<'\n';return 0;}
- std::cout<<"PrimMiner 0.4.6-alpha — offline only\nUsage: primminer-cli gpu-inventory | gpu-selfcheck INDEX | gpu-benchmark INDEX | gpu-telemetry INDEX | gpu-monitored-test INDEX SECONDS INTENSITY | benchmark | cpu-test SECONDS WORKERS MAX_HASHES | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START] | scan-node-parallel HEX TARGET LIMIT START WORKERS\n";return argc==1?0:2;
+ std::cout<<"PrimMiner 0.4.7-alpha — offline only\nUsage: primminer-cli gpu-inventory | gpu-selfcheck INDEX | gpu-benchmark INDEX | gpu-telemetry INDEX | gpu-monitored-test INDEX SECONDS INTENSITY | benchmark | cpu-test SECONDS WORKERS MAX_HASHES | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START] | scan-node-parallel HEX TARGET LIMIT START WORKERS\n";return argc==1?0:2;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

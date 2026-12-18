@@ -11,6 +11,9 @@ struct GpuSelfcheckResult{
     unsigned verified_benchmark_hashes{};
     unsigned verified_monitored_hashes{};
     double monitored_seconds{};
+    double persistent_setup_seconds{},monitored_dispatch_read_seconds{},monitored_cpu_verify_seconds{};
+    unsigned monitored_batches{},monitored_largest_batch{};
+    bool monitored_hash_cap_reached{};
     double dispatch_read_seconds{},benchmark_wall_seconds{};
     std::string device,message;
 };
@@ -30,5 +33,6 @@ namespace detail {
 // Reports CPU-runtime validation, never physical GPU validation.
 GpuSelfcheckResult opencl_cpu_fixture();
 GpuSelfcheckResult opencl_cpu_benchmark_fixture();
+GpuSelfcheckResult opencl_cpu_persistent_fixture();
 }
 }

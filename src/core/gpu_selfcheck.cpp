@@ -1,4 +1,5 @@
 #include "gpu_selfcheck.hpp"
+#include "gpu_batch_policy.hpp"
 #include "gpu_kernel_embedded.hpp"
 #include "hardware_detail.hpp"
 #include "opencl_runtime.hpp"
@@ -96,9 +97,13 @@ GpuIdentity identity(Info info,ClDevice d){
     // Do not guess a domain or trust enumeration order when KHR identifiers are absent.
     return id;
 }
-GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigned seconds=0,unsigned intensity=0,MonitorProgress progress={}){
+GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigned seconds=0,unsigned intensity=0,MonitorProgress progress={},bool persistent_fixture=false){
     GpuSelfcheckResult out;
     if(index<1||index>64){out.state=GpuSelfcheckResult::State::Failed;out.message="Device index must be 1..64";return out;}
+    // The CPU-only fixture exercises a fixed test sequence, never the monitored GPU loop.
+    if(persistent_fixture&&(device_type!=cl_cpu||seconds||benchmark)){
+        out.state=GpuSelfcheckResult::State::Failed;out.message="Invalid persistent test mode";return out;
+    }
     try{
         OpenClRuntime rt;
         auto platforms=rt.find<Platforms>("clGetPlatformIDs");
@@ -176,7 +181,7 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
                 auto digest=zeev::share_hash(candidate,zeev::WorkFormat::ZeevPreparedCommit);
                 if(!std::equal(digest.begin(),digest.end(),digests.begin()+32u*i))
                     throw std::runtime_error("Digest mismatch: device output rejected");
-                if(group==1)++out.verified_benchmark_hashes;else if(group==2)++out.verified_monitored_hashes;else ++out.verified_hashes;
+                if(group==1)++out.verified_benchmark_hashes;else ++out.verified_hashes;
             }
             thermal_check();
         };
@@ -205,31 +210,92 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
                out.benchmark_wall_seconds<out.dispatch_read_seconds)
                 throw std::runtime_error("Invalid measured benchmark result");
         }
-        if(seconds){
-            // Separate synthetic nonce range; every completed digest is CPU verified.
-            const auto begun=clock::now();auto next_sample=begun;
-            const auto deadline=begun+std::chrono::seconds(seconds);
-            const unsigned count=128u<<(intensity-1);
-            const unsigned pause_ms=intensity==1?10u:intensity==2?5u:0u;
+        if(seconds||persistent_fixture){
+            // One immutable synthetic input and one reusable maximum-size output buffer.
+            // The original short reference and benchmark paths above remain unchanged.
+            // Only the nonce changes per dispatch. All output bytes in the active range
+            // are still read back and individually checked against the CPU reference.
+            const auto setup_started=clock::now();
+            thermal_check();
             zeev::Work work{};
             for(unsigned i=0;i<work.size();++i)work[i]=static_cast<std::uint8_t>(i*23u+117u);
-            auto publish=[&]{
-                auto s=monitor->sample();const auto blocked=thermal_block(s.temperature);
-                if(!blocked.empty())throw std::runtime_error(blocked);
-                if(progress)progress(out.verified_monitored_hashes,std::chrono::duration<double>(clock::now()-begun).count(),s);
+            std::vector<std::uint8_t> digests(gpu_monitor_batch_max*32u);
+            Resource input(create_buffer(context.value,cl_mem_read_only|cl_mem_copy_host_ptr,work.size(),work.data(),&error),release_mem);
+            handle_check(input,error,"Persistent input buffer");
+            Resource output(create_buffer(context.value,cl_mem_write_only,digests.size(),nullptr,&error),release_mem);
+            handle_check(output,error,"Persistent output buffer");
+            check(set_arg(kernel.value,0,sizeof(input.value),&input.value),"Persistent input argument");
+            check(set_arg(kernel.value,2,sizeof(output.value),&output.value),"Persistent output argument");
+            thermal_check();
+            out.persistent_setup_seconds=std::chrono::duration<double>(clock::now()-setup_started).count();
+            auto persistent_batch=[&](ClUInt start,std::size_t count){
+                if(count<1||count>gpu_monitor_batch_max||
+                   std::uint64_t(start)+count>std::uint64_t(std::numeric_limits<ClUInt>::max())+1||
+                   count>gpu_monitor_max_hashes-out.verified_monitored_hashes)
+                    throw std::runtime_error("Invalid persistent diagnostic batch");
+                check(set_arg(kernel.value,1,sizeof(start),&start),"Persistent nonce argument");
+                thermal_check();
+                const auto dispatch_started=clock::now();
+                check(enqueue(queue.value,kernel.value,1,nullptr,&count,nullptr,0,nullptr,nullptr),"Persistent fixture dispatch");
+                check(read(queue.value,output.value,1,0,count*32u,digests.data(),0,nullptr,nullptr),"Persistent fixture read");
+                const auto dispatch_seconds=std::chrono::duration<double>(clock::now()-dispatch_started).count();
+                thermal_check();
+                const auto verify_started=clock::now();
+                for(unsigned i=0;i<count;++i){
+                    auto candidate=work;zeev::set_nonce(candidate,start+i);
+                    const auto digest=zeev::share_hash(candidate,zeev::WorkFormat::ZeevPreparedCommit);
+                    if(!std::equal(digest.begin(),digest.end(),digests.begin()+32u*i))
+                        throw std::runtime_error("Digest mismatch: persistent device output rejected");
+                }
+                const auto verify_seconds=std::chrono::duration<double>(clock::now()-verify_started).count();
+                thermal_check();
+                // Accept a whole batch only after all digests and thermal checks succeed.
+                out.verified_monitored_hashes+=static_cast<unsigned>(count);
+                ++out.monitored_batches;
+                out.monitored_largest_batch=std::max(out.monitored_largest_batch,static_cast<unsigned>(count));
+                out.monitored_dispatch_read_seconds+=dispatch_seconds;
+                out.monitored_cpu_verify_seconds+=verify_seconds;
+                return dispatch_seconds;
             };
-            while(clock::now()<deadline&&out.verified_monitored_hashes<gpu_monitor_max_hashes){
-                if(clock::now()>=next_sample){publish();next_sample=clock::now()+std::chrono::milliseconds(250);}
-                if(clock::now()>=deadline)break;
-                batch(work,0x01000000u+out.verified_monitored_hashes,count,2);
-                if(pause_ms)std::this_thread::sleep_for(std::chrono::milliseconds(pause_ms));
+            const auto begun=clock::now();
+            if(persistent_fixture){
+                // Small, fixed correctness-only sequence using the CPU OpenCL runtime.
+                // Exercise reuse with varying sizes and a non-power-of-two final batch.
+                constexpr std::array<unsigned,5> counts={512,1024,2048,4096,127};
+                for(const auto count:counts){
+                    if(clock::now()-begun>std::chrono::seconds(20))throw std::runtime_error("CPU persistent fixture deadline exceeded");
+                    persistent_batch(0x01000000u+out.verified_monitored_hashes,count);
+                }
+            }else{
+                auto next_sample=begun;
+                const auto deadline=begun+std::chrono::seconds(seconds);
+                MonitoredBatchPolicy policy(intensity);
+                auto publish=[&]{
+                    auto s=monitor->sample();const auto blocked=thermal_block(s.temperature);
+                    if(!blocked.empty())throw std::runtime_error(blocked);
+                    if(progress)progress(out.verified_monitored_hashes,std::chrono::duration<double>(clock::now()-begun).count(),s);
+                };
+                while(clock::now()<deadline&&out.verified_monitored_hashes<gpu_monitor_max_hashes){
+                    if(clock::now()>=next_sample){publish();next_sample=clock::now()+std::chrono::milliseconds(250);}
+                    if(clock::now()>=deadline)break;
+                    const auto count=policy.next(gpu_monitor_max_hashes-out.verified_monitored_hashes);
+                    const auto latency=persistent_batch(0x01000000u+out.verified_monitored_hashes,count);
+                    policy.observe(latency);
+                    if(policy.pause_ms())std::this_thread::sleep_for(std::chrono::milliseconds(policy.pause_ms()));
+                }
+                thermal_check();publish();
+                out.monitored_hash_cap_reached=out.verified_monitored_hashes==gpu_monitor_max_hashes;
             }
-            thermal_check();publish();
             out.monitored_seconds=std::chrono::duration<double>(clock::now()-begun).count();
-            if(out.verified_monitored_hashes==0||out.monitored_seconds<=0)throw std::runtime_error("No completed monitored batches.");
+            if(out.verified_monitored_hashes==0||out.monitored_batches==0||
+               !std::isfinite(out.monitored_seconds)||out.monitored_seconds<=0||
+               !std::isfinite(out.monitored_dispatch_read_seconds)||out.monitored_dispatch_read_seconds<=0||
+               !std::isfinite(out.monitored_cpu_verify_seconds)||out.monitored_cpu_verify_seconds<=0||
+               out.monitored_dispatch_read_seconds+out.monitored_cpu_verify_seconds>out.monitored_seconds)
+                throw std::runtime_error("Invalid completed persistent diagnostic metrics.");
         }
         out.state=GpuSelfcheckResult::State::Passed;
-        out.message=seconds?"Monitored offline test completed; all digests matched CPU reference. No network or mining rewards.":benchmark?"All self-check and benchmark digests matched CPU reference. No network or mining rewards.":
+        out.message=persistent_fixture?"Fixed CPU OpenCL persistent-buffer fixtures passed.":seconds?"Monitored offline test completed; all digests matched CPU reference. No network or mining rewards.":benchmark?"All self-check and benchmark digests matched CPU reference. No network or mining rewards.":
             "All fixed fixture digests matched CPU reference. No network or mining rewards.";
     }catch(const std::exception& e){out.state=GpuSelfcheckResult::State::Failed;out.message=e.what();}
     return out;
@@ -257,4 +323,5 @@ GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned i
 }
 GpuSelfcheckResult detail::opencl_cpu_fixture(){return run(cl_cpu,1,false);}
 GpuSelfcheckResult detail::opencl_cpu_benchmark_fixture(){return run(cl_cpu,1,true);}
+GpuSelfcheckResult detail::opencl_cpu_persistent_fixture(){return run(cl_cpu,1,false,0,0,{},true);}
 }

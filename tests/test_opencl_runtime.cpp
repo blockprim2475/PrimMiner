@@ -10,7 +10,17 @@ int main(){
     auto b=primminer::detail::opencl_cpu_benchmark_fixture();
     std::cout<<"Bounded CPU OpenCL benchmark fixture: "<<b.device<<"\n"<<b.message
              <<"\nVerified self-check digests: "<<b.verified_hashes<<"\nVerified benchmark digests: "<<b.verified_benchmark_hashes<<"\n";
-    return b.state==primminer::GpuSelfcheckResult::State::Passed&&b.verified_hashes==68&&
+    if(!(b.state==primminer::GpuSelfcheckResult::State::Passed&&b.verified_hashes==68&&
       b.verified_benchmark_hashes==primminer::gpu_benchmark_hashes&&std::isfinite(b.dispatch_read_seconds)&&
-      b.dispatch_read_seconds>0&&b.benchmark_wall_seconds>=b.dispatch_read_seconds?0:1;
+      b.dispatch_read_seconds>0&&b.benchmark_wall_seconds>=b.dispatch_read_seconds))return 1;
+    auto p=primminer::detail::opencl_cpu_persistent_fixture();
+    std::cout<<"Fixed persistent-buffer CPU OpenCL fixture: "<<p.device<<"\n"<<p.message
+             <<"\nVerified self-check digests: "<<p.verified_hashes
+             <<"\nVerified persistent digests: "<<p.verified_monitored_hashes
+             <<"\nCompleted persistent batches: "<<p.monitored_batches
+             <<"\nLargest batch: "<<p.monitored_largest_batch<<"\n";
+    return p.state==primminer::GpuSelfcheckResult::State::Passed&&p.verified_hashes==68&&
+      p.verified_monitored_hashes==7807&&p.monitored_batches==5&&p.monitored_largest_batch==4096&&
+      p.monitored_dispatch_read_seconds>0&&p.monitored_cpu_verify_seconds>0&&
+      p.monitored_seconds>=p.monitored_dispatch_read_seconds+p.monitored_cpu_verify_seconds?0:1;
 }
