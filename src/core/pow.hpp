@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <span>
 #include <optional>
@@ -32,6 +33,22 @@ struct ParallelScanResult {
 };
 ParallelScanResult scan_prepared_parallel(const Work& prepared, const Hash& target,
     std::uint32_t start, std::uint32_t count, unsigned requested_workers);
+// Explicit, bounded synthetic workload. No pool, wallet, share or reward.
+enum class SessionEnd { Stopped, Deadline, HashLimit };
+struct CpuSessionControl {
+    std::atomic<bool> stop_requested{false};
+    std::atomic<std::uint32_t> hashes{0};
+    std::atomic<unsigned> workers{0};
+};
+struct CpuSessionResult {
+    std::uint32_t hashes{};
+    unsigned workers{};
+    double elapsed_seconds{};
+    SessionEnd end{SessionEnd::Stopped};
+};
+inline constexpr std::uint32_t cpu_session_hash_cap=25000000;
+CpuSessionResult run_cpu_session(CpuSessionControl& control, unsigned requested_workers,
+    unsigned seconds, std::uint32_t max_hashes=cpu_session_hash_cap);
 struct Benchmark { double hashes_per_second{}; std::vector<double> samples; std::uint32_t hashes{}; };
 // Bounded, offline, single-thread CPU benchmark; no network or wallet access.
 Benchmark benchmark(std::uint32_t count=12000);

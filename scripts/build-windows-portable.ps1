@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $Source = Split-Path -Parent $PSScriptRoot
 $Build = Join-Path $Source 'build-windows-x64'
 $Dist = Join-Path $Source 'dist'
-$Bundle = Join-Path $Dist 'PrimMiner-0.4.1-alpha-Windows-x64-Portable'
+$Bundle = Join-Path $Dist 'PrimMiner-0.4.2-alpha-Windows-x64-Portable'
 $Archive = "$Bundle.zip"
 
 function Invoke-Checked {
@@ -129,6 +129,11 @@ try {
     $Process = Start-Process -FilePath (Join-Path $Bundle 'PrimMiner.exe') -ArgumentList '--testnet-ui-smoke-test','-platform','offscreen' -WorkingDirectory $Bundle -PassThru
     if (-not $Process.WaitForExit(45000)) { $Process.Kill(); throw 'Testnet UI smoke test timed out.' }
     if ($Process.ExitCode -ne 0) { throw "Testnet UI smoke test failed (exit $($Process.ExitCode))." }
+    Invoke-Checked (Join-Path $Bundle 'primminer-cli.exe') @('cpu-test','1','2','10000')
+    $Process = Start-Process -FilePath (Join-Path $Bundle 'PrimMiner.exe') -ArgumentList '--cpu-session-smoke-test','-platform','offscreen' -WorkingDirectory $Bundle -PassThru
+    if (-not $Process.WaitForExit(45000)) { $Process.Kill(); throw 'CPU session UI smoke test timed out.' }
+    if ($Process.ExitCode -ne 0) { throw "CPU session UI smoke test failed (exit $($Process.ExitCode))." }
+
 } finally {
     foreach ($Name in $Names) { [Environment]::SetEnvironmentVariable($Name,$Saved[$Name],'Process') }
 }
@@ -159,7 +164,8 @@ foreach ($Notice in $PyInstallerNotices) {
 }
 Copy-Item -LiteralPath (Join-Path $Source 'docs\PORTABLE_README.txt') -Destination (Join-Path $Bundle 'START_HERE.txt')
 @('CPU proof-of-work and localhost protocol tests passed.',
-  'Packaged CPU CLI benchmark passed.',
+  'Packaged CPU CLI benchmark and bounded parallel test passed.',
+  'Packaged GUI CPU session started explicitly, measured completed hashes, stopped and reset Start/Stop controls.',
   'Packaged Qt GUI offscreen startup and CPU benchmark passed.',
   'Packaged protocol helper subscribed and submitted one independently checked fixture share on localhost.',
   'All four published connection presets and a custom CPU preset verified offline; network actions inactive at startup.',

@@ -102,5 +102,31 @@ ParallelScanResult scan_prepared_parallel(const Work& prepared,const Hash& targe
     out.elapsed_seconds=std::max(std::chrono::duration<double>(std::chrono::steady_clock::now()-begun).count(),1e-9);
     return out;
 }
+CpuSessionResult run_cpu_session(CpuSessionControl& control, unsigned requested_workers,
+    unsigned seconds, std::uint32_t max_hashes) {
+    if(requested_workers<1||requested_workers>32)throw std::invalid_argument("worker count 1..32");
+    if(seconds<1||seconds>120)throw std::invalid_argument("duration 1..120 seconds");
+    if(max_hashes<1||max_hashes>cpu_session_hash_cap)throw std::invalid_argument("invalid CPU session hash limit");
+    if(control.hashes.load()!=0||control.workers.load()!=0)throw std::invalid_argument("use a fresh session control");
+    using clock=std::chrono::steady_clock;
+    const auto begun=clock::now(),deadline=begun+std::chrono::seconds(seconds);
+    const Work fixture{};const Hash target{};
+    CpuSessionResult result;
+    // Each batch is disjoint. Cancellation and deadlines are checked between
+    // batches; counts reflect completed work, never an estimate.
+    while(true) {
+        if(control.stop_requested.load()){result.end=SessionEnd::Stopped;break;}
+        if(result.hashes>=max_hashes){result.end=SessionEnd::HashLimit;break;}
+        if(clock::now()>=deadline){result.end=SessionEnd::Deadline;break;}
+        auto batch=scan_prepared_parallel(fixture,target,result.hashes,
+            std::min(4096u,max_hashes-result.hashes),requested_workers);
+        result.workers=std::max(result.workers,batch.workers);
+        result.hashes+=batch.attempted;
+        control.workers.store(result.workers);
+        control.hashes.store(result.hashes);
+    }
+    result.elapsed_seconds=std::max(std::chrono::duration<double>(clock::now()-begun).count(),1e-9);
+    return result;
+}
 Benchmark benchmark(std::uint32_t count){if(count<1||count>100000)throw std::invalid_argument("benchmark count outside 1..100000");using clock=std::chrono::steady_clock;Work w{};Benchmark r;auto start=clock::now(),last=start;std::uint32_t prior=0;volatile std::uint8_t sink=0;const auto chunk=std::max(1u,count/30);for(std::uint32_t i=0;i<count;++i){set_nonce(w,i);auto h=share_hash(w,WorkFormat::ZeevPreparedCommit);sink=h[0];if((i+1)%chunk==0||i+1==count){auto now=clock::now();double dt=std::chrono::duration<double>(now-last).count();r.samples.push_back((i+1-prior)/std::max(dt,1e-9));last=now;prior=i+1;}}(void)sink;r.hashes=count;r.hashes_per_second=count/std::max(std::chrono::duration<double>(clock::now()-start).count(),1e-9);return r;}
 }

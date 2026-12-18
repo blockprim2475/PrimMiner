@@ -22,6 +22,7 @@ class PilotPage final : public QWidget {
     QProcess* process;
     QByteArray stdoutData,stderrData;
     QString mode,probedEndpoint;
+    bool localCpuActive=false;
     static QString appFile(const QString& path) {
         return QDir(QCoreApplication::applicationDirPath()).filePath(path);
     }
@@ -68,7 +69,7 @@ class PilotPage final : public QWidget {
                            "Offline — published testnet profile. Probe only; accelerator support is not implemented."));
     }
     void updateButtons() {
-        bool idle=!busy(), available=QFileInfo::exists(diagnosticPath()), cpu=cpuListener();
+        bool idle=!busy()&&!localCpuActive, available=QFileInfo::exists(diagnosticPath()), cpu=cpuListener();
         bool ready=idle&&available&&attest->isChecked()&&!host->text().trimmed().isEmpty()&&port->value()>0;
         probe->setEnabled(ready);
         bool probed=!probedEndpoint.isEmpty()&&probedEndpoint==endpointKey();
@@ -101,7 +102,7 @@ class PilotPage final : public QWidget {
         updateButtons();
     }
     void begin(const QString& operation) {
-        if(busy()||!attest->isChecked()||port->value()==0||host->text().trimmed().isEmpty()) return;
+        if(localCpuActive||busy()||!attest->isChecked()||port->value()==0||host->text().trimmed().isEmpty()) return;
         if(operation=="pilot"&&(!cpuListener()||!payoutAttest->isChecked()||probedEndpoint.isEmpty()||probedEndpoint!=endpointKey()||worker->text().trimmed().isEmpty())) return;
         if(!QFileInfo::exists(diagnosticPath())||(operation=="pilot"&&!QFileInfo::exists(corePath()))) {
             status->setText("The diagnostic executable or reference engine is unavailable in this build.");return;
@@ -178,6 +179,8 @@ public:
         applyProfile();
     }
     bool busy() const { return process->state()!=QProcess::NotRunning; }
+    void setLocalCpuActive(bool active) { localCpuActive=active;updateButtons(); }
+
     // Package smoke check: no socket is opened. Validate safe initial state
     // and launch only the diagnostic help from the bundle.
     bool smokeCheck() {

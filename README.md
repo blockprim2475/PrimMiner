@@ -1,6 +1,6 @@
-# PrimMiner 0.4.1-alpha — Windows Testnet Pilot
+# PrimMiner 0.4.2-alpha — Parallel CPU Lab
 
-Published identity: **PrimMiner by BlockPrim**. This developer branch builds on the validated 0.4.0-alpha Windows x64 package and adds published testnet listener presets, empty-password authorization, testnet address checksum validation and a probe-before-pilot UI gate. This is not a production miner. Public testnet acceptance, continuous mining, GPU/ASIC support and payouts remain unverified or unimplemented. See [profile and pilot gates](docs/TESTNET_PILOT_0.4.1.md).
+Published identity: **PrimMiner by BlockPrim**. Builds on the validated 0.4.1-alpha testnet diagnostics and parallel CPU reference engine. The desktop now supports deliberate, bounded offline CPU sessions, selectable worker count and duration, Start/Stop and measured hashrate. The pool pilot is unchanged except for its version identifier. Live continuous mining, GPU/ASIC engines and payout verification remain pending. See [CPU session details](docs/CPU_SESSION_0.4.2.md) and [profile and pilot gates](docs/TESTNET_PILOT_0.4.1.md).
 
 ## Product direction
 
@@ -23,7 +23,7 @@ cmake --build build-core --config Release
 ctest --test-dir build-core -C Release --output-on-failure
 ```
 
-`build-core/primminer-cli benchmark` runs a bounded, CPU-only offline benchmark. On Windows multi-config generators the executable is `build-core/Release/primminer-cli.exe`. This does not submit shares or earn coins. Other offline commands: `prepared-share HEX`, `handshake-share HEX`, `node-share HEX`, `scan-node HEX TARGET LIMIT [START]`. `scan-node` handles up to 50,000 hashes per invocation and rejects wraparound.
+`build-core/primminer-cli benchmark` runs a bounded, CPU-only offline benchmark. On Windows multi-config generators the executable is `build-core/Release/primminer-cli.exe`. This does not submit shares or earn coins. For a bounded parallel test: `primminer-cli cpu-test 1 2 10000` (seconds, workers, maximum hashes). Other offline commands: `prepared-share HEX`, `handshake-share HEX`, `node-share HEX`, `scan-node HEX TARGET LIMIT [START]`. `scan-node` handles up to 50,000 hashes per invocation and rejects wraparound.
 
 ## 2. Testnet diagnostic (developer-only)
 
@@ -59,11 +59,11 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Launch `PrimMiner` (macOS `.app`; Windows `Release/PrimMiner.exe` for multi-config). The diagnostic panel is compiled cross-platform, but the standalone helper is currently packaged only for Windows; the CLI harness remains available for source testing on other operating systems. GCC reference vectors and all 16 Linux protocol/readiness tests passed for this alpha source. Windows packaging and GUI testing are CI gates; real desktop visual inspection and live testnet acceptance are still required. No graphical values are fabricated.
+Launch `PrimMiner` (macOS `.app`; Windows `Release/PrimMiner.exe` for multi-config). The diagnostic panel is compiled cross-platform, but the standalone helper is currently packaged only for Windows; the CLI harness remains available for source testing on other operating systems. Core vector, session and localhost protocol tests are release gates. Windows packaging and GUI testing are CI gates; real desktop visual inspection and live testnet acceptance are still required. No graphical values are fabricated.
 
 ## Source structure
 
-- `src/core`: reference proof of work, bounded CPU scan and CLI
+- `src/core`: reference proof of work, bounded parallel CPU scan, CPU session and CLI
 - `src/app`: Qt desktop shell and Copper Dark appearance
 - `tools`: protocol reference and explicit testnet diagnostic
 - `tests`: offline vectors, independent mock-pool verification, diagnostic tests

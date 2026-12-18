@@ -1,6 +1,6 @@
 # PrimMiner by BlockPrim
 
-Current product and distribution policy — 0.4.1-alpha
+Current product and distribution policy — 0.4.2-alpha
 
 | Offering | Price | Distribution |
 | --- | --- | --- |

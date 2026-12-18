@@ -3,6 +3,8 @@
 #include <stdexcept>
 #include <algorithm>
 #include <limits>
+#include <thread>
+#include <chrono>
 using namespace zeev;
 void require(bool condition,const char* msg){if(!condition)throw std::runtime_error(msg);}
 int main(){try{Work w{};
@@ -46,4 +48,25 @@ for(unsigned bad:{0u,33u}){
  require(rejected,"parallel invalid workers rejected");
 }
 rejected=false;try{scan_prepared_parallel(prepared,max_target,std::numeric_limits<std::uint32_t>::max(),2,2);}catch(const std::invalid_argument&){rejected=true;}require(rejected,"parallel wrap rejected");
+for(unsigned workers:{1u,2u,4u}){
+ CpuSessionControl control;
+ auto session=run_cpu_session(control,workers,10,4207);
+ require(session.hashes==4207&&control.hashes.load()==4207&&session.end==SessionEnd::HashLimit,"exact non-divisible session limit");
+ require(session.workers>=1&&session.workers<=workers&&control.workers.load()==session.workers&&session.elapsed_seconds>0,"session measured metadata");
+}
+CpuSessionControl before;before.stop_requested.store(true);
+auto stopped=run_cpu_session(before,1,1,100);
+require(stopped.hashes==0&&stopped.end==SessionEnd::Stopped,"pre-start cancellation");
+CpuSessionControl during;CpuSessionResult cancelled;std::exception_ptr failure;
+std::jthread background([&]{try{cancelled=run_cpu_session(during,2,10);}catch(...){failure=std::current_exception();}});
+auto timeout=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+while(during.hashes.load()==0&&std::chrono::steady_clock::now()<timeout)
+ std::this_thread::sleep_for(std::chrono::milliseconds(1));
+during.stop_requested.store(true);background.join();if(failure)std::rethrow_exception(failure);
+require(cancelled.hashes>0&&cancelled.hashes==during.hashes.load()&&cancelled.hashes<=cpu_session_hash_cap&&cancelled.end==SessionEnd::Stopped,"in-flight cancellation and count");
+for(unsigned bad:{0u,121u}){
+ CpuSessionControl c;rejected=false;try{run_cpu_session(c,1,bad,1);}catch(const std::invalid_argument&){rejected=true;}require(rejected,"session duration bound");
+}
+{CpuSessionControl c;rejected=false;try{run_cpu_session(c,33,1,1);}catch(const std::invalid_argument&){rejected=true;}require(rejected,"session worker bound");}
+{CpuSessionControl c;rejected=false;try{run_cpu_session(c,1,1,cpu_session_hash_cap+1);}catch(const std::invalid_argument&){rejected=true;}require(rejected,"session hash bound");}
 std::cout<<"All offline reference checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -1,8 +1,14 @@
-PrimMiner by BlockPrim | 0.4.1-alpha | Windows x64
+PrimMiner by BlockPrim | 0.4.2-alpha | Windows x64
 =====================================================
 1. Extract the ENTIRE portable ZIP into a local folder.
 2. Double-click PrimMiner.exe. Keep all DLLs, diagnostics and platforms folders.
-3. Click Run CPU benchmark to measure offline CPU reference hashrate.
+3. In Mining, choose CPU workers and duration, then click Start CPU test.
+   Stop requests cancellation after the current bounded batch. The hashrate
+   chart, completed hashes, worker count and elapsed time are measured.
+   Quick benchmark retains the short single-thread reference test.
+   Sessions are local-only and stop at the chosen duration (max 120 seconds)
+   or 25 million hashes (the running batch finishes first). No temperature monitoring or throttle.
+   Start conservatively; stop the test if your machine becomes too hot.
 4. Open Pools for developer-only testnet diagnostics. The CPU profile is prefilled with
    testpool.zeevcoin.com:13037, TCP, as on the pool connection page.
    GPU/ASIC profiles are probe-only. No network action occurs at startup.
