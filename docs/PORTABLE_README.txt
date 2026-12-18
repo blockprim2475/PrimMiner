@@ -1,4 +1,4 @@
-PrimMiner by BlockPrim | 0.4.5-alpha | Windows x64
+PrimMiner by BlockPrim | 0.4.6-alpha | Windows x64
 =====================================================
 1. Extract the ENTIRE portable ZIP into a local folder.
 2. Double-click PrimMiner.exe. Keep all DLLs, diagnostics and platforms folders.
@@ -29,7 +29,15 @@ PrimMiner by BlockPrim | 0.4.5-alpha | Windows x64
 
 The probe and pilot are explicit, bounded diagnostic actions, not continuous
 mining. A normal pool target may yield no candidate in this CPU budget.
-No background mining, autostart, GPU/ASIC support or wallet is provided.
+No background mining, autostart, live GPU/ASIC mining or wallet is provided.
+
+New: Hardware > Read GPU sensors (NVIDIA NVML only; exact device identity required).
+Run monitored test defaults to 5 seconds at low intensity, requires a valid
+temperature below 75 C, and stops scheduling batches at/above that limit or
+if readings disappear. The cutoff is not a hardware safety guarantee. All
+digests are CPU-verified, and no fan, clock or power settings are changed.
+Only the new monitored test has the thermal guard; the old benchmark is unchanged.
+See docs/GPU_MONITORING_0.4.6.md in the source repository.
 Copper Dark is included free. No developer mining fees or subscriptions.
 Heritage Collection: planned $4.95 USD entire direct-download library.
 Other future premium interfaces: $9.95 each. Theme import is not implemented.

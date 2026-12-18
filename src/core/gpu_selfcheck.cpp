@@ -9,6 +9,8 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <sstream>
+#include <thread>
 
 namespace primminer {
 namespace {
@@ -76,7 +78,25 @@ std::string device_name(Info info,ClDevice d){
     for(auto& c:s)if(static_cast<unsigned char>(c)<32||static_cast<unsigned char>(c)==127)c=' ';
     return s.empty()?"Unknown device":s;
 }
-GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark){
+GpuIdentity identity(Info info,ClDevice d){
+    GpuIdentity id;
+    ClUInt vendor=0;std::size_t n=0;
+    if(info(d,0x1001,sizeof vendor,&vendor,&n)!=cl_success||n!=sizeof vendor||vendor!=0x10de)return id;
+    id.nvidia=true;
+    if(info(d,0x1030,0,nullptr,&n)!=cl_success||n<1||n>65536)return id;
+    std::string ext(n,'\0');std::size_t actual=0;
+    if(info(d,0x1030,n,ext.data(),&actual)!=cl_success||actual!=n)return id;
+    if(auto pos=ext.find('\0');pos!=std::string::npos)ext.resize(pos);
+    auto has=[&](const char* name){std::istringstream in(ext);std::string word;while(in>>word)if(word==name)return true;return false;};
+    std::array<std::uint32_t,4> pci{};
+    if(has("cl_khr_pci_bus_info")&&info(d,0x410f,sizeof pci,pci.data(),&actual)==cl_success&&actual==sizeof pci&&!pci_id(pci).empty())id.pci=pci;
+    std::array<unsigned char,16> uuid{};
+    if(has("cl_khr_device_uuid")&&info(d,0x106a,sizeof uuid,uuid.data(),&actual)==cl_success&&actual==sizeof uuid&&!uuid_id(uuid).empty())id.uuid=uuid;
+    // NVIDIA's older OpenCL extension exposes only bus and slot, not PCI domain.
+    // Do not guess a domain or trust enumeration order when KHR identifiers are absent.
+    return id;
+}
+GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigned seconds=0,unsigned intensity=0,MonitorProgress progress={}){
     GpuSelfcheckResult out;
     if(index<1||index>64){out.state=GpuSelfcheckResult::State::Failed;out.message="Device index must be 1..64";return out;}
     try{
@@ -92,6 +112,17 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark){
         ClULong reported_type=0;std::size_t size=0;
         check(info(device,cl_device_type,sizeof(reported_type),&reported_type,&size),"Device type");
         if(size!=sizeof reported_type||(reported_type&device_type)==0)throw std::runtime_error("Device type mismatch");
+        std::unique_ptr<NvidiaMonitor> monitor;
+        auto thermal_check=[&]{
+            if(!monitor)return;
+            const auto blocked=thermal_block(monitor->temperature());
+            if(!blocked.empty())throw std::runtime_error(blocked);
+        };
+        if(seconds){
+            monitor=std::make_unique<NvidiaMonitor>(identity(info,device));
+            if(!monitor->matched()){out.message=monitor->message();return out;}
+            thermal_check();
+        }
 #define PM_LOAD(type,var,name) auto var=rt.find<type>(name);if(!var)throw std::runtime_error("Required OpenCL function unavailable: " name)
         PM_LOAD(CreateContext,create_context,"clCreateContext");
         PM_LOAD(CreateQueue,create_queue,"clCreateCommandQueue");
@@ -121,7 +152,8 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark){
         Resource kernel(create_kernel(program.value,"primminer_share_fixture",&error),release_kernel);
         handle_check(kernel,error,"Kernel creation");
         using clock=std::chrono::steady_clock;
-        auto batch=[&](zeev::Work work,ClUInt start,std::size_t count,bool timed){
+        auto batch=[&](zeev::Work work,ClUInt start,std::size_t count,int group){
+            thermal_check();
             // No path accepts arbitrary pool work or an unbounded range.
             if(count<1||count>gpu_benchmark_batch||
                std::uint64_t(start)+count>std::uint64_t(std::numeric_limits<ClUInt>::max())+1)
@@ -134,17 +166,19 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark){
             check(set_arg(kernel.value,0,sizeof(input.value),&input.value),"Input argument");
             check(set_arg(kernel.value,1,sizeof(start),&start),"Nonce argument");
             check(set_arg(kernel.value,2,sizeof(output.value),&output.value),"Output argument");
+            thermal_check();
             auto begun=clock::now();
             check(enqueue(queue.value,kernel.value,1,nullptr,&count,nullptr,0,nullptr,nullptr),"Fixture dispatch");
             check(read(queue.value,output.value,1,0,digests.size(),digests.data(),0,nullptr,nullptr),"Fixture read");
-            if(timed)out.dispatch_read_seconds+=std::chrono::duration<double>(clock::now()-begun).count();
+            if(group==1)out.dispatch_read_seconds+=std::chrono::duration<double>(clock::now()-begun).count();
             for(unsigned i=0;i<count;++i){
                 auto candidate=work;zeev::set_nonce(candidate,start+i);
                 auto digest=zeev::share_hash(candidate,zeev::WorkFormat::ZeevPreparedCommit);
                 if(!std::equal(digest.begin(),digest.end(),digests.begin()+32u*i))
                     throw std::runtime_error("Digest mismatch: device output rejected");
-                if(timed)++out.verified_benchmark_hashes;else ++out.verified_hashes;
+                if(group==1)++out.verified_benchmark_hashes;else if(group==2)++out.verified_monitored_hashes;else ++out.verified_hashes;
             }
+            thermal_check();
         };
         constexpr std::array<ClUInt,4> starts={0,255,0x12345678u,std::numeric_limits<ClUInt>::max()-16u};
         for(unsigned fixture=0;fixture<starts.size();++fixture){
@@ -171,8 +205,31 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark){
                out.benchmark_wall_seconds<out.dispatch_read_seconds)
                 throw std::runtime_error("Invalid measured benchmark result");
         }
+        if(seconds){
+            // Separate synthetic nonce range; every completed digest is CPU verified.
+            const auto begun=clock::now();auto next_sample=begun;
+            const auto deadline=begun+std::chrono::seconds(seconds);
+            const unsigned count=128u<<(intensity-1);
+            const unsigned pause_ms=intensity==1?10u:intensity==2?5u:0u;
+            zeev::Work work{};
+            for(unsigned i=0;i<work.size();++i)work[i]=static_cast<std::uint8_t>(i*23u+117u);
+            auto publish=[&]{
+                auto s=monitor->sample();const auto blocked=thermal_block(s.temperature);
+                if(!blocked.empty())throw std::runtime_error(blocked);
+                if(progress)progress(out.verified_monitored_hashes,std::chrono::duration<double>(clock::now()-begun).count(),s);
+            };
+            while(clock::now()<deadline&&out.verified_monitored_hashes<gpu_monitor_max_hashes){
+                if(clock::now()>=next_sample){publish();next_sample=clock::now()+std::chrono::milliseconds(250);}
+                if(clock::now()>=deadline)break;
+                batch(work,0x01000000u+out.verified_monitored_hashes,count,2);
+                if(pause_ms)std::this_thread::sleep_for(std::chrono::milliseconds(pause_ms));
+            }
+            thermal_check();publish();
+            out.monitored_seconds=std::chrono::duration<double>(clock::now()-begun).count();
+            if(out.verified_monitored_hashes==0||out.monitored_seconds<=0)throw std::runtime_error("No completed monitored batches.");
+        }
         out.state=GpuSelfcheckResult::State::Passed;
-        out.message=benchmark?"All self-check and benchmark digests matched CPU reference. No network or mining rewards.":
+        out.message=seconds?"Monitored offline test completed; all digests matched CPU reference. No network or mining rewards.":benchmark?"All self-check and benchmark digests matched CPU reference. No network or mining rewards.":
             "All fixed fixture digests matched CPU reference. No network or mining rewards.";
     }catch(const std::exception& e){out.state=GpuSelfcheckResult::State::Failed;out.message=e.what();}
     return out;
@@ -180,6 +237,24 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark){
 }
 GpuSelfcheckResult gpu_selfcheck(unsigned index){return run(cl_gpu,index,false);}
 GpuSelfcheckResult gpu_benchmark(unsigned index){return run(cl_gpu,index,true);}
+GpuTelemetryReport gpu_telemetry(unsigned index){
+    GpuTelemetryReport out;
+    if(index<1||index>64){out.message="Device index must be 1..64";return out;}
+    try{
+        OpenClRuntime rt;
+        auto platforms=rt.find<Platforms>("clGetPlatformIDs");auto devices=rt.find<Devices>("clGetDeviceIDs");auto info=rt.find<Info>("clGetDeviceInfo");
+        if(!platforms||!devices||!info){out.message="OpenCL runtime unavailable";return out;}
+        auto sel=select_device(platforms,devices,cl_gpu,index);
+        if(!sel){out.message="Requested local OpenCL device was not found";return out;}
+        out.device=device_name(info,sel->device);
+        NvidiaMonitor m(identity(info,sel->device));out.matched=m.matched();out.message=m.message();out.sample=m.sample();
+    }catch(const std::exception& e){out.message=e.what();}
+    return out;
+}
+GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned intensity,MonitorProgress progress){
+    if(seconds<1||seconds>gpu_monitor_max_seconds||intensity<1||intensity>3){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="Duration must be 1..10 seconds and intensity 1..3.";return r;}
+    return run(cl_gpu,index,false,seconds,intensity,std::move(progress));
+}
 GpuSelfcheckResult detail::opencl_cpu_fixture(){return run(cl_cpu,1,false);}
 GpuSelfcheckResult detail::opencl_cpu_benchmark_fixture(){return run(cl_cpu,1,true);}
 }

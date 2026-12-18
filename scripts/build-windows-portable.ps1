@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $Source = Split-Path -Parent $PSScriptRoot
 $Build = Join-Path $Source 'build-windows-x64'
 $Dist = Join-Path $Source 'dist'
-$Bundle = Join-Path $Dist 'PrimMiner-0.4.5-alpha-Windows-x64-Portable'
+$Bundle = Join-Path $Dist 'PrimMiner-0.4.6-alpha-Windows-x64-Portable'
 $Archive = "$Bundle.zip"
 
 function Invoke-Checked {

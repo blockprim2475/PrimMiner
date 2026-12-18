@@ -1,12 +1,16 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <functional>
+#include "gpu_telemetry.hpp"
 namespace primminer {
 struct GpuSelfcheckResult{
     enum class State{Passed,Unavailable,Failed};
     State state{State::Unavailable};
     unsigned verified_hashes{};
     unsigned verified_benchmark_hashes{};
+    unsigned verified_monitored_hashes{};
+    double monitored_seconds{};
     double dispatch_read_seconds{},benchmark_wall_seconds{};
     std::string device,message;
 };
@@ -17,6 +21,10 @@ GpuSelfcheckResult gpu_selfcheck(unsigned one_based_index);
 inline constexpr unsigned gpu_benchmark_hashes=4096;
 inline constexpr unsigned gpu_benchmark_batch=512;
 GpuSelfcheckResult gpu_benchmark(unsigned one_based_index);
+struct GpuTelemetryReport {bool matched{};std::string device,message;GpuTelemetry sample;};
+GpuTelemetryReport gpu_telemetry(unsigned index);
+using MonitorProgress=std::function<void(unsigned,double,const GpuTelemetry&)>;
+GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned intensity,MonitorProgress progress);
 namespace detail {
 // Only used by the optional CPU OpenCL runtime fixture executable.
 // Reports CPU-runtime validation, never physical GPU validation.

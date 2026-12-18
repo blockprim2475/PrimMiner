@@ -7,14 +7,62 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QPainter>
+#include <QPainterPath>
+#include <cmath>
+#include <vector>
 #include <functional>
 #include <thread>
 #include <algorithm>
 
+// Measured samples only. Display the entire short test, no extrapolation.
+class GpuSampleChart final:public QWidget{
+    struct Point{double second,rate,temp;};
+    std::vector<Point> points;
+    double span=5.0;
+public:
+    explicit GpuSampleChart(QWidget* parent=nullptr):QWidget(parent){setFixedHeight(94);hide();}
+    void reset(double seconds){points.clear();span=seconds;hide();update();}
+    void record(double second,double rate,double temp){
+        if(!std::isfinite(second)||!std::isfinite(rate)||!std::isfinite(temp)||second<0||rate<0||temp<0||temp>125||points.size()>=64)return;
+        if(!points.empty()&&second<points.back().second)return;
+        points.push_back({second,rate,temp});show();update();
+    }
+protected:
+    void paintEvent(QPaintEvent*)override{
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);const auto fg=palette().color(QPalette::WindowText);
+        const double half=width()/2.0;double rateMax=1;
+        for(auto v:points)rateMax=std::max(rateMax,v.rate);
+        const double xMax=std::max(span,points.empty()?0.0:points.back().second);
+        for(int col=0;col<2;++col){
+            const QRectF rect(col*half+6,22,half-18,height()-42);const double ymax=col?75:rateMax;
+            p.setPen(fg);p.drawText(QRectF(col*half+6,0,half-12,20),Qt::AlignLeft|Qt::AlignVCenter,
+                col?"GPU temperature (0–75 C)":QString("Verified rate (0–%1 H/s)").arg(rateMax,0,'f',0));
+            p.setPen(QPen(QColor("#59544f"),1));p.drawRect(rect);
+            QPainterPath path;bool first=true;p.save();p.setClipRect(rect.adjusted(-2,-2,2,2));
+            p.setPen(QPen(col?QColor("#d9c7ae"):QColor("#c28d69"),2));
+            for(auto v:points){
+                const QPointF pt(rect.left()+rect.width()*v.second/xMax,rect.bottom()-rect.height()*(col?v.temp:v.rate)/ymax);
+                if(first){path.moveTo(pt);first=false;}else path.lineTo(pt);p.drawEllipse(pt,1.5,1.5);
+            }
+            p.drawPath(path);p.restore();p.setPen(fg);
+            p.drawText(QRectF(rect.left(),rect.bottom()+2,rect.width(),18),Qt::AlignLeft,"0 s");
+            p.drawText(QRectF(rect.left(),rect.bottom()+2,rect.width(),18),Qt::AlignRight,QString("%1 s").arg(xMax,0,'f',1));
+        }
+    }
+};
+
 // Local computer only. No network discovery, remote devices or mining.
 class HardwarePage final : public QWidget {
     QLabel *status,*cpuStatus;
-    QPushButton *discover,*gpuTest,*cancel;
+    QPushButton *discover,*gpuTest,*cancel,*telemetry,*monitored;
+    QSpinBox* duration;
+    QComboBox* intensity;
+    QLabel* live;
+    GpuSampleChart* chart;
+    qsizetype sampleOffset=0;
+    enum class Mode{Inventory,Benchmark,Telemetry,Monitored};
+    Mode mode=Mode::Inventory;
     QComboBox* gpuEntry;
     QPlainTextEdit* report;
     QProcess* query;
@@ -53,6 +101,9 @@ class HardwarePage final : public QWidget {
         discover->setEnabled(idle);
         gpuEntry->setEnabled(idle&&gpuEntry->count()>0);
         gpuTest->setEnabled(idle&&gpuEntry->count()>0);
+        telemetry->setEnabled(idle&&gpuEntry->count()>0);
+        monitored->setEnabled(idle&&gpuEntry->count()>0);
+        duration->setEnabled(idle);intensity->setEnabled(idle);
         cancel->setEnabled(benchmarking&&!cancelled&&!timedOut);
     }
     void drain(){
@@ -62,6 +113,17 @@ class HardwarePage final : public QWidget {
             overflow=true;query->kill();return;
         }
         output+=data;
+        if(mode==Mode::Monitored){
+            while(true){
+                const auto end=output.indexOf('\n',sampleOffset);
+                if(end<0)break;
+                const auto line=QString::fromUtf8(output.mid(sampleOffset,end-sampleOffset)).trimmed();sampleOffset=end+1;
+                if(!line.startsWith("GPU sample:"))continue;
+                live->setText(line);
+                static const QRegularExpression re(R"(^GPU sample: ([0-9.]+) s \| [0-9]+ verified \| ([0-9.]+) H/s \| Temperature: ([0-9]+) C)");
+                const auto m=re.match(line);if(m.hasMatch())chart->record(m.captured(1).toDouble(),m.captured(2).toDouble(),m.captured(3).toDouble());
+            }
+        }
         query->readAllStandardError();
     }
     void done(bool clean){
@@ -70,7 +132,22 @@ class HardwarePage final : public QWidget {
         const bool wasBenchmark=benchmarking;
         const bool baseOk=clean&&!failed&&!overflow&&!cancelled&&!timedOut;
         bool ok=false;
-        if(wasBenchmark){
+        if(mode==Mode::Telemetry){
+            ok=baseOk&&output.contains("Exact OpenCL-to-NVML device identity matched.");
+            status->setText(ok?"Read-only telemetry sampled. Values can change; the monitored test checks again before dispatch.":
+                "Exact GPU telemetry unavailable. Monitored test cannot run without a valid temperature.");
+            report->setPlainText(inventoryText+"\n\n"+QString::fromUtf8(output));
+        }else if(mode==Mode::Monitored){
+            ok=baseOk&&output.contains("Monitored offline test completed; all digests matched CPU reference.")&&
+                output.contains("Verified digests: 68\n")&&output.contains("Verified monitored rate:")&&
+                output.contains("Bounded offline sample only");
+            status->setText(ok?"Monitored diagnostic completed. Rediscover before another test.":
+                cancelled?"Monitored test cancelled. No result accepted.":timedOut?"Monitored test timed out. No result accepted.":
+                "Monitored test blocked or stopped. No successful result accepted.");
+            if(!ok)live->setText("No completed monitored result.");
+            report->setPlainText(inventoryText+"\n\n"+QString::fromUtf8(output));
+            gpuEntry->clear();
+        }else if(wasBenchmark){
             ok=baseOk&&output.contains("Verified digests: 68\n")&&
                 output.contains("Verified benchmark digests: 4096\n")&&output.contains("Batch dispatch + read rate:")&&
                 output.contains("Bounded offline sample only");
@@ -88,7 +165,7 @@ class HardwarePage final : public QWidget {
             gpuEntry->clear();const auto names=completeEntries(inventoryText);
             for(int i=0;i<names.size();++i)gpuEntry->addItem(QString("%1. %2").arg(i+1).arg(names[i]),i+1);
             status->setText(ok?(names.isEmpty()?"Local GPU query completed. No complete GPU entries available for testing.":
-                "Local GPU query completed. Select an entry for an explicit offline benchmark."):
+                "Local GPU query completed. Select an entry for sensors or an explicit offline diagnostic."):
                 "GPU query unavailable, failed or timed out. CPU operation is unaffected.");
             report->setPlainText(ok?inventoryText:QStringLiteral("No reliable GPU inventory result. You may retry manually."));
         }
@@ -96,15 +173,15 @@ class HardwarePage final : public QWidget {
         if(wasBenchmark&&workChanged)workChanged();
         if(smokeDone){auto callback=std::move(smokeDone);callback(ok);}
     }
-    void begin(bool benchmark){
+    void begin(Mode requested){
+        const bool benchmark=requested==Mode::Benchmark||requested==Mode::Monitored;
         if(checking||otherActive||query->state()!=QProcess::NotRunning||!QFileInfo::exists(cliPath()))return;
         if(benchmark){
             if(gpuEntry->currentIndex()<0||(canWork&&!canWork()))return;
             const auto selected=gpuEntry->currentText();
-            const auto message=QString("Run a short offline test on %1? The test first verifies 68 fixed digests, "
+            const auto message=requested==Mode::Monitored?QString("Run a monitored offline test on %1 for up to %2 seconds (or the fixed hash cap)? Only an exactly matched NVIDIA temperature sensor can authorize work. Stops at 75 C or a missing reading between batches; this is not a hardware safety guarantee. Every synthetic digest is CPU-verified. No network or rewards.").arg(selected).arg(duration->value()):QString("Run a short offline test on %1? The test first verifies 68 fixed digests, "
                 "then measures at most 4096 synthetic hashes in eight bounded batches. Every digest is compared "
-                "with the CPU reference. No share, wallet or pool connection. Temperature and power monitoring "
-                "are unavailable; cancel if your computer becomes unstable.").arg(selected);
+                "with the CPU reference. No share, wallet or pool connection. Temperature guarding is not enabled for this short benchmark; cancel if your computer becomes unstable.").arg(selected);
             QMessageBox confirmation(QMessageBox::Question,"Confirm local GPU benchmark",message,
                 QMessageBox::Yes|QMessageBox::No,this);
             confirmation.setTextFormat(Qt::PlainText);confirmation.setDefaultButton(QMessageBox::No);
@@ -112,16 +189,19 @@ class HardwarePage final : public QWidget {
             if(checking||otherActive||(canWork&&!canWork())||gpuEntry->currentIndex()<0)return;
         }
         failed=false;overflow=false;cancelled=false;timedOut=false;output.clear();
-        checking=true;benchmarking=benchmark;
+        checking=true;benchmarking=benchmark;mode=requested;live->setText("");sampleOffset=0;chart->reset(duration->value());
         const int index=gpuEntry->currentData().toInt();
-        if(!benchmark){gpuEntry->clear();report->clear();inventoryText.clear();}
-        status->setText(benchmark?"Running bounded GPU benchmark and CPU verification…":"Querying local OpenCL driver…");
+        if(requested==Mode::Inventory){gpuEntry->clear();report->clear();inventoryText.clear();}
+        else if(index<1){checking=false;benchmarking=false;updateControls();return;}
+        status->setText(requested==Mode::Monitored?"Checking thermal guard and running monitored offline test…":requested==Mode::Telemetry?"Querying read-only GPU telemetry…":benchmark?"Running bounded GPU benchmark and CPU verification…":"Querying local OpenCL driver…");
         updateControls();
         if(benchmark&&workChanged)workChanged();
         query->setProgram(cliPath());
-        query->setArguments(benchmark?QStringList{"gpu-benchmark",QString::number(index)}:QStringList{"gpu-inventory"});
+        if(requested==Mode::Monitored)query->setArguments({"gpu-monitored-test",QString::number(index),QString::number(duration->value()),QString::number(intensity->currentData().toInt())});
+        else if(requested==Mode::Telemetry)query->setArguments({"gpu-telemetry",QString::number(index)});
+        else query->setArguments(benchmark?QStringList{"gpu-benchmark",QString::number(index)}:QStringList{"gpu-inventory"});
         query->setWorkingDirectory(QCoreApplication::applicationDirPath());
-        timeout.start(benchmark?30000:10000);query->start();
+        timeout.start(requested==Mode::Monitored?45000:benchmark?30000:10000);query->start();
     }
 public:
     explicit HardwarePage(QWidget* parent=nullptr):QWidget(parent){
@@ -146,6 +226,13 @@ public:
         gpuEntry=new QComboBox;gpuEntry->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);controls->addWidget(gpuEntry,1);
         gpuTest=new QPushButton("Run GPU benchmark");gpuTest->setObjectName("primary");controls->addWidget(gpuTest);
         cancel=new QPushButton("Cancel GPU test");controls->addWidget(cancel);layout->addLayout(controls);
+        auto* guardRow=new QHBoxLayout;
+        telemetry=new QPushButton("Read GPU sensors");guardRow->addWidget(telemetry);
+        guardRow->addWidget(new QLabel("Duration (s)"));duration=new QSpinBox;duration->setRange(1,10);duration->setValue(5);guardRow->addWidget(duration);
+        guardRow->addWidget(new QLabel("Intensity"));intensity=new QComboBox;intensity->addItem("Low",1);intensity->addItem("Medium",2);intensity->addItem("High",3);guardRow->addWidget(intensity);
+        monitored=new QPushButton("Run monitored test");monitored->setObjectName("primary");guardRow->addWidget(monitored);layout->addLayout(guardRow);
+        live=new QLabel;live->setTextFormat(Qt::PlainText);live->setWordWrap(true);live->setObjectName("muted");layout->addWidget(live);
+        chart=new GpuSampleChart;layout->addWidget(chart);
         status=new QLabel("Not queried. Discover local GPU entries before testing.");
         status->setWordWrap(true);status->setObjectName("muted");layout->addWidget(status);
         report=new QPlainTextEdit;report->setReadOnly(true);
@@ -153,8 +240,10 @@ public:
         report->setMinimumHeight(120);layout->addWidget(report,1);
         query=new QProcess(this);timeout.setSingleShot(true);updateControls();
         if(!discover->isEnabled())status->setText("Local inspection helper not packaged for this platform.");
-        connect(discover,&QPushButton::clicked,this,[this]{begin(false);});
-        connect(gpuTest,&QPushButton::clicked,this,[this]{begin(true);});
+        connect(discover,&QPushButton::clicked,this,[this]{begin(Mode::Inventory);});
+        connect(gpuTest,&QPushButton::clicked,this,[this]{begin(Mode::Benchmark);});
+        connect(telemetry,&QPushButton::clicked,this,[this]{begin(Mode::Telemetry);});
+        connect(monitored,&QPushButton::clicked,this,[this]{begin(Mode::Monitored);});
         connect(cancel,&QPushButton::clicked,this,[this]{cancelBenchmark();});
         connect(&timeout,&QTimer::timeout,this,[this]{timedOut=true;failed=true;query->kill();updateControls();});
         connect(query,&QProcess::readyReadStandardOutput,this,[this]{drain();});
@@ -187,7 +276,7 @@ public:
            !completeEntries("OpenCL GPU entries: 2\n1. Fixture\n").isEmpty()||
            !completeEntries("OpenCL GPU entries: 1\n2. Fixture\n").isEmpty()||
            query->state()!=QProcess::NotRunning||!discover->isEnabled()||gpuTest->isEnabled()||
-           cancel->isEnabled()||!report->toPlainText().isEmpty()){
+           telemetry->isEnabled()||monitored->isEnabled()||cancel->isEnabled()||!report->toPlainText().isEmpty()){
             finished(false);return;
         }
         smokeDone=std::move(finished);discover->click();
