@@ -1,4 +1,5 @@
 #include "pow.hpp"
+#include "gpu_target_fixture.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -45,6 +46,59 @@ int main(){
             }
         }
     }
-    std::cout<<"OpenCL kernel CPU-shim reference comparisons: "<<checked<<" passed\n";return 0;
+    using namespace primminer::detail;
+    const auto w=target_fixture_work();
+    const auto t=target_fixture_target();
+    unsigned total=0;
+    for(unsigned offset=0;offset<target_fixture_count;offset+=target_fixture_batch){
+        std::vector<std::uint8_t> flags(target_fixture_batch,0xa5);
+        std::vector<unsigned> expected;
+        for(auto hit:target_fixture_offsets)
+            if(hit>=offset&&hit<offset+target_fixture_batch)expected.push_back(hit-offset);
+        if(reference_offsets(w,t,target_fixture_start+offset,target_fixture_batch)!=expected)
+            throw std::runtime_error("Independent known-answer target list disagrees with CPU reference");
+        for(unsigned i=0;i<flags.size();++i){
+            opencl_cpu_shim::id=i;
+            opencl_cpu_shim::primminer_target_fixture(w.data(),target_fixture_start+offset,t.data(),flags.data());
+        }
+        total+=verify_target_flags(w,t,target_fixture_start+offset,flags,expected);
+        auto reject=[&](std::vector<std::uint8_t> bad){
+            bool rejected=false;
+            try{verify_target_flags(w,t,target_fixture_start+offset,bad,expected);}
+            catch(const std::runtime_error&){rejected=true;}
+            if(!rejected)throw std::runtime_error("Corrupt target flags accepted");
+        };
+        auto bad=flags;bad[0]=0xa5;reject(bad);
+        bad=flags;bad[0]^=1;reject(bad);
+        if(!expected.empty()){bad=flags;bad[expected[0]]=0;reject(bad);}
+    }
+    // Even an expected positive cannot pass without an independent CPU digest.
+    bool rejected=false;
+    try{
+        std::array<std::uint8_t,1> forged{1};
+        std::array<unsigned,1> expected{0};
+        zeev::Hash impossible{};
+        verify_target_flags(w,impossible,target_fixture_start,forged,expected);
+    }catch(const std::runtime_error&){rejected=true;}
+    if(!rejected)throw std::runtime_error("CPU candidate verification was bypassed");
+    if(total!=26||valid_target_batch(0xffffffffu,2)||!valid_target_batch(0xffffffffu,1)||
+        valid_target_batch(0,0)||valid_target_batch(0,target_fixture_batch+1))
+        throw std::runtime_error("Target fixture bounds or count failed");
+    const auto start=0xffffffffu-16;
+    auto ew=w;zeev::set_nonce(ew,0xffffffffu);
+    auto eq=zeev::share_hash(ew,zeev::WorkFormat::ZeevPreparedCommit);
+    zeev::Hash all{};all.fill(0xff);zeev::Hash zero{};
+    for(auto threshold:{all,zero,eq}){
+        auto expected=reference_offsets(w,threshold,start,17);
+        std::array<std::uint8_t,17> flags{};
+        for(unsigned i=0;i<17;++i){
+            opencl_cpu_shim::id=i;
+            opencl_cpu_shim::primminer_target_fixture(w.data(),start,threshold.data(),flags.data());
+        }
+        verify_target_flags(w,threshold,start,flags,expected);
+        if(threshold==eq&&flags.back()!=1)throw std::runtime_error("Equality was excluded");
+    }
+    std::cout<<"OpenCL kernel CPU-shim reference comparisons: "<<checked
+        <<" passed; 8243 target flags checked, 26 fixed candidates matched; corrupted flags rejected\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -27,3 +27,9 @@ for args, expected in cases:
     if result.returncode != 1 or expected not in report or "GPU sample:" in report:
         raise AssertionError(f"{args}: {result.returncode} {report}")
 print(f"All {len(cases)} CLI bound rejection cases passed before device access.")
+
+for value in ["0", "65", "-1", "1x", "4294967296"]:
+    r = subprocess.run([cli,"gpu-target-fixture",value],text=True,capture_output=True,timeout=5)
+    if r.returncode != 1 or "GPU entry must be 1..64" not in r.stderr:
+        raise AssertionError((value,r.returncode,r.stdout,r.stderr))
+print("Target fixture invalid GPU indexes rejected before device access.")

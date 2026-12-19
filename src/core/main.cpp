@@ -38,6 +38,23 @@ int main(int argc,char**argv){try{
   }
   return r.state==primminer::GpuSelfcheckResult::State::Passed?0:r.state==primminer::GpuSelfcheckResult::State::Unavailable?3:1;
  }
+ if(argc==3&&std::string(argv[1])=="gpu-target-fixture"){
+  unsigned index=0;std::string arg=argv[2];auto [end,ec]=std::from_chars(arg.data(),arg.data()+arg.size(),index);
+  if(ec!=std::errc{}||end!=arg.data()+arg.size()||index<1||index>64)throw std::invalid_argument("GPU entry must be 1..64");
+  auto r=primminer::gpu_target_fixture(index);
+  std::cout<<"Offline GPU target search: "<<r.device<<"\n"<<r.message<<"\nVerified digests: "<<r.verified_hashes<<"\n";
+  if(r.state==primminer::GpuSelfcheckResult::State::Passed){
+   std::cout<<"Target preflight flags: "<<r.target_preflight_flags<<"\n"
+    <<"Completed target nonces: "<<r.target_attempted<<"\n"
+    <<"Expected and CPU-verified candidates: "<<r.target_verified_candidates<<"\n"
+    <<"Candidate flags matched known-answer fixture; no accepted or rejected pool shares.\n"
+    <<std::fixed<<std::setprecision(6)<<"Dispatch + read seconds: "<<r.target_dispatch_read_seconds<<"\n"
+    <<"Target search elapsed seconds: "<<r.target_elapsed_seconds<<"\n"
+    <<std::setprecision(2)<<"Bounded target search rate: "<<r.target_attempted/r.target_elapsed_seconds<<" H/s\n"
+    <<"Bounded offline sample only; not sustained mining hashrate.\n";
+  }
+  return r.state==primminer::GpuSelfcheckResult::State::Passed?0:r.state==primminer::GpuSelfcheckResult::State::Unavailable?3:1;
+ }
  if(argc==3&&(std::string(argv[1])=="gpu-selfcheck"||std::string(argv[1])=="gpu-benchmark")){
   unsigned index=0;std::string arg=argv[2];auto [end,ec]=std::from_chars(arg.data(),arg.data()+arg.size(),index);
   if(ec!=std::errc{}||end!=arg.data()+arg.size()||index<1||index>64)throw std::invalid_argument("GPU entry must be 1..64");
@@ -86,5 +103,5 @@ int main(int argc,char**argv){try{
   std::cout<<"{\"nonce\":null,\"attempted\":"<<limit<<"}\n";return 0;
  }
  if(argc==3){std::string cmd=argv[1];auto b=zeev::unhex(argv[2]);zeev::Work w{};if(cmd=="node-share")w=zeev::prepare_node_header(b);else if(cmd=="prepared-share"||cmd=="handshake-share"){if(b.size()!=w.size())throw std::invalid_argument("work must be 256 bytes");std::copy(b.begin(),b.end(),w.begin());}else throw std::invalid_argument("unknown command");auto h=zeev::share_hash(w,cmd=="handshake-share"?zeev::WorkFormat::HandshakeMaskHash:zeev::WorkFormat::ZeevPreparedCommit);std::cout<<zeev::hex(h)<<'\n';return 0;}
- std::cout<<"PrimMiner 0.4.10-alpha — offline only\nUsage: primminer-cli cpu-thermal | gpu-inventory | gpu-selfcheck INDEX | gpu-benchmark INDEX | gpu-telemetry INDEX | gpu-monitored-test INDEX SECONDS INTENSITY [WORKERS [HASH_CAP]] | benchmark | cpu-test SECONDS WORKERS MAX_HASHES | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START] | scan-node-parallel HEX TARGET LIMIT START WORKERS\n";return argc==1?0:2;
+ std::cout<<"PrimMiner 0.4.11-alpha — offline only\nUsage: primminer-cli cpu-thermal | gpu-inventory | gpu-selfcheck INDEX | gpu-benchmark INDEX | gpu-target-fixture INDEX | gpu-telemetry INDEX | gpu-monitored-test INDEX SECONDS INTENSITY [WORKERS [HASH_CAP]] | benchmark | cpu-test SECONDS WORKERS MAX_HASHES | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START] | scan-node-parallel HEX TARGET LIMIT START WORKERS\n";return argc==1?0:2;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

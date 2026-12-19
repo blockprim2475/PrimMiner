@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $Source = Split-Path -Parent $PSScriptRoot
 $Build = Join-Path $Source 'build-windows-x64'
 $Dist = Join-Path $Source 'dist'
-$Bundle = Join-Path $Dist 'PrimMiner-0.4.10-alpha-Windows-x64-Portable'
+$Bundle = Join-Path $Dist 'PrimMiner-0.4.11-alpha-Windows-x64-Portable'
 $Archive = "$Bundle.zip"
 
 function Invoke-Checked {
@@ -168,8 +168,8 @@ foreach ($Notice in $PyInstallerNotices) {
 }
 Copy-Item -LiteralPath (Join-Path $Source 'docs\PORTABLE_README.txt') -Destination (Join-Path $Bundle 'START_HERE.txt')
 @('CPU proof-of-work, exact GPU kernel CPU-shim reference fixtures, hardware counter and multi-device inventory fixtures, and localhost protocol tests passed.',
-  'Experimental GPU self-check, bounded benchmark, telemetry guard, adaptive dispatch policy, both diagnostic-budget fixtures and eight-worker verifier fixtures included; no physical GPU execution or mining performed by Windows CI.',
-  'Packaged Hardware page verified start-disabled benchmark controls, CPU thermal parser fixtures and local OpenCL inventory query; no GPU calculation or network discovery. CPU thermal source availability is not certified by CI.',
+  'Experimental GPU self-check, bounded benchmark, telemetry guard, adaptive dispatch policy, both diagnostic-budget fixtures and eight-worker verifier and fixed target-flag CPU-shim fixtures included; no physical GPU execution or mining performed by Windows CI.',
+  'Packaged Hardware page verified start-disabled benchmark controls, CPU thermal parser fixtures, target-search control disabled before discovery and local OpenCL inventory query; no GPU calculation or network discovery. CPU thermal source availability is not certified by CI.',
   'Packaged CPU CLI benchmark and bounded parallel test passed.',
   'Packaged GUI CPU session started explicitly, measured completed hashes, stopped and reset Start/Stop controls.',
   'Packaged Qt GUI offscreen startup and CPU benchmark passed.',

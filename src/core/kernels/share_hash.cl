@@ -1,6 +1,6 @@
 // PrimMiner offline prepared-share reference kernel, OpenCL C 1.2.
 // BLAKE2b follows RFC 7693; Keccak-f[1600] follows FIPS 202.
-// One work-item returns exactly one raw digest; no pool, target or submission.
+// Fixed offline digest and target-flag entry points; no pool or submission.
 __constant ulong pm_iv[8]={
   0x6a09e667f3bcc908UL,0xbb67ae8584caa73bUL,0x3c6ef372fe94f82bUL,0xa54ff53a5f1d36f1UL,
   0x510e527fade682d1UL,0x9b05688c2b3e6c1fUL,0x1f83d9abfb41bd6bUL,0x5be0cd19137e2179UL};
@@ -71,10 +71,8 @@ inline void pm_sha3_136(const __private uchar* input,__private uchar* out){
     pm_keccak(s);
     for(uint i=0;i<4;++i)pm_store64(out+8u*i,s[i]);
 }
-__kernel void primminer_share_fixture(const __global uchar* prepared,uint start,__global uchar* output){
-    const size_t index=get_global_id(0);
-    const uint nonce=start+(uint)index;
-    uchar share[128],pad[32],right_input[136],combined[128],digest[32];
+inline void pm_digest(const __global uchar* prepared,uint nonce,__private uchar* digest){
+    uchar share[128],pad[32],right_input[136],combined[128];
     for(uint i=0;i<128;++i)share[i]=prepared[i];
     for(uint i=0;i<4;++i)share[i]=(uchar)(nonce>>(8u*i));
     for(uint i=0;i<32;++i)pad[i]=share[32+i]^share[64+i];
@@ -84,5 +82,23 @@ __kernel void primminer_share_fixture(const __global uchar* prepared,uint start,
     for(uint i=0;i<8;++i)right_input[128+i]=pad[i];
     pm_sha3_136(right_input,combined+96);
     pm_blake128(combined,32,digest);
+}
+__kernel void primminer_share_fixture(const __global uchar* prepared,uint start,__global uchar* output){
+    const size_t index=get_global_id(0);
+    uchar digest[32];
+    pm_digest(prepared,start+(uint)index,digest);
     for(uint i=0;i<32;++i)output[index*32u+i]=digest[i];
+}
+// Compare the complete raw digest in big-endian numeric order (inclusive).
+// Every work-item writes exactly one flag, including non-candidates.
+__kernel void primminer_target_fixture(const __global uchar* prepared,uint start,
+                                      const __global uchar* target,__global uchar* flags){
+    const size_t index=get_global_id(0);
+    uchar digest[32],pass=1;
+    pm_digest(prepared,start+(uint)index,digest);
+    for(uint i=0;i<32;++i){
+        if(digest[i]<target[i])break;
+        if(digest[i]>target[i]){pass=0;break;}
+    }
+    flags[index]=pass;
 }

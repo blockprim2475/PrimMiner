@@ -1,5 +1,6 @@
 #include "gpu_selfcheck.hpp"
 #include "gpu_batch_policy.hpp"
+#include "gpu_target_fixture.hpp"
 #include "gpu_digest_verifier.hpp"
 #include "gpu_kernel_embedded.hpp"
 #include "hardware_detail.hpp"
@@ -98,7 +99,7 @@ GpuIdentity identity(Info info,ClDevice d){
     // Do not guess a domain or trust enumeration order when KHR identifiers are absent.
     return id;
 }
-GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigned seconds=0,unsigned intensity=0,MonitorProgress progress={},bool persistent_fixture=false,unsigned verification_workers=1,unsigned hash_cap=gpu_monitor_standard_hashes){
+GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigned seconds=0,unsigned intensity=0,MonitorProgress progress={},bool persistent_fixture=false,unsigned verification_workers=1,unsigned hash_cap=gpu_monitor_standard_hashes,bool target_fixture=false){
     GpuSelfcheckResult out;
     if(index<1||index>64){out.state=GpuSelfcheckResult::State::Failed;out.message="Device index must be 1..64";return out;}
     // The CPU-only fixture exercises a fixed test sequence, never the monitored GPU loop.
@@ -131,7 +132,7 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
             const auto blocked=thermal_block(monitor->temperature());
             if(!blocked.empty())throw std::runtime_error(blocked);
         };
-        if(seconds){
+        if(seconds||(target_fixture&&device_type==cl_gpu)){
             monitor=std::make_unique<NvidiaMonitor>(identity(info,device));
             if(!monitor->matched()){out.message=monitor->message();return out;}
             thermal_check();
@@ -198,6 +199,71 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
             zeev::Work work{};
             if(fixture!=0)for(unsigned i=0;i<work.size();++i)work[i]=static_cast<std::uint8_t>(i*31u+fixture*91u);
             batch(work,starts[fixture],17,false);
+        }
+        if(target_fixture){
+            // Byte-per-nonce target flags; no full digest readback. Fixed
+            // known answers and independent CPU rehash of each positive.
+            Resource search(create_kernel(program.value,"primminer_target_fixture",&error),release_kernel);
+            handle_check(search,error,"Target kernel creation");
+            auto work=target_fixture_work();
+            const auto target=target_fixture_target();
+            auto scan=[&](const zeev::Hash& threshold,ClUInt start,std::size_t count,
+                          std::span<const unsigned> expected,bool measured){
+                if(!valid_target_batch(start,count))throw std::runtime_error("Invalid target fixture range");
+                thermal_check();
+                std::vector<std::uint8_t> flags(count,0xa5);
+                Resource input(create_buffer(context.value,cl_mem_read_only|cl_mem_copy_host_ptr,
+                    work.size(),work.data(),&error),release_mem);
+                handle_check(input,error,"Target input buffer");
+                // Buffer creation copies the threshold into driver memory.
+                auto threshold_copy=threshold;
+                Resource bound(create_buffer(context.value,cl_mem_read_only|cl_mem_copy_host_ptr,
+                    threshold_copy.size(),threshold_copy.data(),&error),release_mem);
+                handle_check(bound,error,"Target threshold buffer");
+                Resource output(create_buffer(context.value,cl_mem_write_only|cl_mem_copy_host_ptr,
+                    flags.size(),flags.data(),&error),release_mem);
+                handle_check(output,error,"Target flag buffer");
+                check(set_arg(search.value,0,sizeof(input.value),&input.value),"Target input argument");
+                check(set_arg(search.value,1,sizeof(start),&start),"Target start argument");
+                check(set_arg(search.value,2,sizeof(bound.value),&bound.value),"Target threshold argument");
+                check(set_arg(search.value,3,sizeof(output.value),&output.value),"Target output argument");
+                thermal_check();
+                const auto begun=clock::now();
+                check(enqueue(queue.value,search.value,1,nullptr,&count,nullptr,0,nullptr,nullptr),"Target fixture dispatch");
+                check(read(queue.value,output.value,1,0,flags.size(),flags.data(),0,nullptr,nullptr),"Target flag read");
+                const auto elapsed=std::chrono::duration<double>(clock::now()-begun).count();
+                thermal_check();
+                const auto hits=verify_target_flags(work,threshold,start,flags,expected);
+                thermal_check();
+                if(measured){
+                    out.target_attempted+=static_cast<unsigned>(count);
+                    out.target_verified_candidates+=hits;
+                    out.target_dispatch_read_seconds+=elapsed;
+                }else out.target_preflight_flags+=static_cast<unsigned>(count);
+            };
+            // Exact equality, all/none, and the end of the 32-bit nonce range.
+            const auto edge=std::numeric_limits<ClUInt>::max()-16u;
+            auto equal_work=work;zeev::set_nonce(equal_work,edge+8u);
+            auto equal=zeev::share_hash(equal_work,zeev::WorkFormat::ZeevPreparedCommit);
+            zeev::Hash all{};all.fill(0xff);zeev::Hash none{};
+            for(const auto& threshold:{all,none,equal}){
+                const auto expected=reference_offsets(work,threshold,edge,17);
+                scan(threshold,edge,17,expected,false);
+            }
+            const auto begun=clock::now();
+            for(unsigned offset=0;offset<target_fixture_count;offset+=target_fixture_batch){
+                if(clock::now()-begun>std::chrono::seconds(10))
+                    throw std::runtime_error("Target search deadline exceeded");
+                std::vector<unsigned> expected;
+                for(auto hit:target_fixture_offsets)
+                    if(hit>=offset&&hit<offset+target_fixture_batch)expected.push_back(hit-offset);
+                scan(target,target_fixture_start+offset,target_fixture_batch,expected,true);
+            }
+            out.target_elapsed_seconds=std::chrono::duration<double>(clock::now()-begun).count();
+            if(out.target_attempted!=target_fixture_count||out.target_verified_candidates!=target_fixture_offsets.size()||
+               out.target_preflight_flags!=51||!std::isfinite(out.target_elapsed_seconds)||
+               out.target_dispatch_read_seconds<=0||out.target_elapsed_seconds<out.target_dispatch_read_seconds)
+                throw std::runtime_error("Incomplete target fixture result");
         }
         if(benchmark){
             // After mandatory verified warm-up, 8 disjoint fixed 512-digest batches.
@@ -304,7 +370,7 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
                 throw std::runtime_error("Invalid completed persistent diagnostic metrics.");
         }
         out.state=GpuSelfcheckResult::State::Passed;
-        out.message=persistent_fixture?"Fixed CPU OpenCL persistent-buffer fixtures passed.":seconds?"Monitored offline test completed; all digests matched CPU reference. No network or mining rewards.":benchmark?"All self-check and benchmark digests matched CPU reference. No network or mining rewards.":
+        out.message=target_fixture?"Offline target search passed; every expected candidate matched and was CPU-verified. No pool or rewards.":persistent_fixture?"Fixed CPU OpenCL persistent-buffer fixtures passed.":seconds?"Monitored offline test completed; all digests matched CPU reference. No network or mining rewards.":benchmark?"All self-check and benchmark digests matched CPU reference. No network or mining rewards.":
             "All fixed fixture digests matched CPU reference. No network or mining rewards.";
     }catch(const std::exception& e){out.state=GpuSelfcheckResult::State::Failed;out.message=e.what();}
     return out;
@@ -312,6 +378,7 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
 }
 GpuSelfcheckResult gpu_selfcheck(unsigned index){return run(cl_gpu,index,false);}
 GpuSelfcheckResult gpu_benchmark(unsigned index){return run(cl_gpu,index,true);}
+GpuSelfcheckResult gpu_target_fixture(unsigned index){return run(cl_gpu,index,false,0,0,{},false,1,gpu_monitor_standard_hashes,true);}
 GpuTelemetryReport gpu_telemetry(unsigned index){
     GpuTelemetryReport out;
     if(index<1||index>64){out.message="Device index must be 1..64";return out;}
@@ -333,6 +400,7 @@ GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned i
     return run(cl_gpu,index,false,seconds,intensity,std::move(progress),false,verification_workers,hash_cap);
 }
 GpuSelfcheckResult detail::opencl_cpu_fixture(){return run(cl_cpu,1,false);}
+GpuSelfcheckResult detail::opencl_cpu_target_fixture(){return run(cl_cpu,1,false,0,0,{},false,1,gpu_monitor_standard_hashes,true);}
 GpuSelfcheckResult detail::opencl_cpu_benchmark_fixture(){return run(cl_cpu,1,true);}
 GpuSelfcheckResult detail::opencl_cpu_persistent_fixture(unsigned verification_workers){return run(cl_cpu,1,false,0,0,{},true,verification_workers);}
 }
