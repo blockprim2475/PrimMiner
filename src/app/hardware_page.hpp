@@ -9,6 +9,7 @@
 #include <QRegularExpression>
 #include <QPainter>
 #include <QPainterPath>
+#include <QDateTime>
 #include <cmath>
 #include <vector>
 #include <functional>
@@ -54,7 +55,15 @@ protected:
 
 // Local computer only. No network discovery, remote devices or mining.
 class HardwarePage final : public QWidget {
-    QLabel *status,*cpuStatus;
+    QLabel *status,*cpuStatus,*cpuThermalStatus;
+    QPushButton *cpuThermalToggle,*cpuThermalDetails;
+    QProcess* cpuThermalQuery;
+    QTimer cpuPoll,cpuTimeout;
+    QByteArray cpuThermalOutput;
+    QString cpuThermalReport;
+    QStringList cpuThermalHistory;
+    std::optional<double> cpuThermalPeak;
+    bool cpuMonitoring=false,cpuThermalFailed=false;
     QPushButton *discover,*gpuTest,*cancel,*telemetry,*monitored;
     QSpinBox* duration;
     QComboBox* intensity;
@@ -82,6 +91,87 @@ class HardwarePage final : public QWidget {
 #else
         return QDir(QCoreApplication::applicationDirPath()).filePath("primminer-cli");
 #endif
+    }
+    static QStringList thermalHeader(const QString& text){
+        // CLI output has a fixed header; malformed or partial snapshots aren't displayed.
+        auto lines=text.split('\n');
+        if(lines.size()<5||!lines[0].startsWith("CPU temperature: ")||
+           !lines[1].startsWith("CPU thermal source: ")||
+           !lines[2].startsWith("System thermal state: ")||
+           !lines[3].startsWith("CPU thermal sensor entries: ")||
+           !text.contains("Advisory read-only telemetry; no freshness or thermal safety guarantee."))return {};
+        static const QRegularExpression re(R"(^CPU temperature: ([0-9]+(?:\.[0-9])?) C \(highest reported physical sensor\)$)");
+        const auto m=re.match(lines[0]);
+        if(lines[0]!="CPU temperature: Unavailable"){
+            bool ok=false;const double temp=m.captured(1).toDouble(&ok);
+            if(!m.hasMatch()||!ok||!std::isfinite(temp)||temp<=0||temp>150)return {};
+        }
+        return lines.mid(0,3);
+    }
+    void drainCpuThermal(){
+        const auto part=cpuThermalQuery->readAllStandardOutput();
+        if(part.size()>48*1024-cpuThermalOutput.size()){
+            cpuThermalFailed=true;cpuThermalQuery->kill();return;
+        }
+        cpuThermalOutput+=part;
+        cpuThermalQuery->readAllStandardError();
+    }
+    void sampleCpuThermal(){
+        if(!cpuMonitoring||cpuThermalQuery->state()!=QProcess::NotRunning)return;
+        cpuThermalOutput.clear();cpuThermalFailed=false;
+        cpuThermalQuery->setProgram(cliPath());
+        cpuThermalQuery->setArguments({"cpu-thermal"});
+        cpuThermalQuery->setWorkingDirectory(QCoreApplication::applicationDirPath());
+        // The provider runs out of process. A stalled platform query can't block the GUI.
+        cpuTimeout.start(3500);cpuThermalQuery->start();
+    }
+    void finishCpuThermal(bool successful){
+        cpuTimeout.stop();
+        if(!cpuMonitoring)return;
+        const auto stamp=QDateTime::currentDateTime().toString("HH:mm:ss.zzz");
+        auto text=QString::fromUtf8(cpuThermalOutput);text.replace("\r\n","\n");
+        auto header=successful&&!cpuThermalFailed?thermalHeader(text):QStringList{};
+        if(header.isEmpty()){
+            cpuThermalStatus->setText("CPU temperature: Unavailable (sensor query failed or timed out)");
+            cpuThermalReport=stamp+"  CPU sensor query failed or timed out. No current reading accepted.";
+            cpuThermalHistory<<cpuThermalReport;
+        }else{
+            auto first=header[0];
+            static const QRegularExpression value(R"(^CPU temperature: ([0-9]+(?:\.[0-9])?) C)");
+            const auto m=value.match(first);
+            if(m.hasMatch()){
+                const double temp=m.captured(1).toDouble();
+                if(!cpuThermalPeak||temp>*cpuThermalPeak)cpuThermalPeak=temp;
+                first=QString("CPU temperature: %1 C | Peak sampled: %2 C").arg(temp,0,'f',1).arg(*cpuThermalPeak,0,'f',1);
+            }
+            cpuThermalStatus->setText(first+"  |  "+header[2]+"\n"+header[1]+"  |  Queried "+stamp);
+            cpuThermalReport=stamp+"\n"+text;
+            cpuThermalHistory<<stamp+"  "+header[0]+"  |  "+header[2]+"  |  "+header[1];
+        }
+        while(cpuThermalHistory.size()>60)cpuThermalHistory.removeFirst();
+        cpuThermalDetails->setEnabled(true);
+    }
+    void toggleCpuThermal(){
+        if(cpuMonitoring){
+            cpuMonitoring=false;cpuPoll.stop();cpuTimeout.stop();
+            if(cpuThermalQuery->state()!=QProcess::NotRunning)cpuThermalQuery->kill();
+            cpuThermalToggle->setText("Start CPU monitor");
+            cpuThermalStatus->setText("CPU temperature: Unavailable (monitor stopped)");
+            return;
+        }
+        if(!QFileInfo::exists(cliPath())||cpuThermalQuery->state()!=QProcess::NotRunning)return;
+        cpuMonitoring=true;cpuThermalPeak.reset();cpuThermalReport.clear();cpuThermalHistory.clear();
+        cpuThermalDetails->setEnabled(false);
+        cpuThermalToggle->setText("Stop CPU monitor");cpuThermalStatus->setText("CPU temperature: Unavailable (querying...)");
+        cpuPoll.start(1000);sampleCpuThermal();
+    }
+    void showCpuThermal(){
+        QDialog dialog(this);dialog.setWindowTitle("CPU thermal readings");dialog.resize(700,490);
+        auto* l=new QVBoxLayout(&dialog);auto* text=new QPlainTextEdit;
+        text->setReadOnly(true);text->setPlainText("Last completed query (not necessarily a fresh sensor sample):\n"+cpuThermalReport+
+            "\n\nRecent query history (up to 60, not synchronized to GPU batches):\n"+cpuThermalHistory.join("\n"));
+        l->addWidget(text);auto* close=new QPushButton("Close");l->addWidget(close);
+        connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);dialog.exec();
     }
     static QStringList completeEntries(const QString& text){
         if(text.contains("OpenCL query incomplete")||text.contains("OpenCL runtime unavailable"))return {};
@@ -187,7 +277,7 @@ class HardwarePage final : public QWidget {
         if(benchmark){
             if(gpuEntry->currentIndex()<0||(canWork&&!canWork()))return;
             const auto selected=gpuEntry->currentText();
-            const auto message=requested==Mode::Monitored?QString("Run a monitored offline test on %1 for up to %2 measured seconds or %4 verified digests, whichever comes first? High intensity adapts batches up to 4096 digests. Only an exactly matched NVIDIA temperature sensor can authorize work. Stops at 75 C or a missing reading between batches; this is not a hardware safety guarantee. Every synthetic digest is CPU-verified using up to %3 workers. CPU temperature is not monitored. No network or rewards.").arg(selected).arg(duration->value()).arg(verificationWorkers->currentData().toInt()).arg(diagnosticBudget->currentData().toUInt()):QString("Run a short offline test on %1? The test first verifies 68 fixed digests, "
+            const auto message=requested==Mode::Monitored?QString("Run a monitored offline test on %1 for up to %2 measured seconds or %4 verified digests, whichever comes first? High intensity adapts batches up to 4096 digests. Only an exactly matched NVIDIA temperature sensor can authorize work. Stops at 75 C or a missing reading between batches; this is not a hardware safety guarantee. Every synthetic digest is CPU-verified using up to %3 workers. CPU temperature is not a workload guard; the optional CPU monitor is advisory. No network or rewards.").arg(selected).arg(duration->value()).arg(verificationWorkers->currentData().toInt()).arg(diagnosticBudget->currentData().toUInt()):QString("Run a short offline test on %1? The test first verifies 68 fixed digests, "
                 "then measures at most 4096 synthetic hashes in eight bounded batches. Every digest is compared "
                 "with the CPU reference. No share, wallet or pool connection. Temperature guarding is not enabled for this short benchmark; cancel if your computer becomes unstable.").arg(selected);
             QMessageBox confirmation(QMessageBox::Question,"Confirm local GPU benchmark",message,
@@ -224,7 +314,15 @@ public:
              .arg(QSysInfo::currentCpuArchitecture()).arg(n).arg(std::min(32u,n)));
         cpuInfo->setWordWrap(true);cl->addWidget(cpuInfo);
         cpuStatus=new QLabel("Host CPU load: sampling…");cl->addWidget(cpuStatus);
-        auto* limitation=new QLabel("CPU load is measured for the host, not only PrimMiner. Temperature and fan readings are unavailable.");
+        auto* cpuThermalRow=new QHBoxLayout;
+        cpuThermalStatus=new QLabel("CPU temperature: Unavailable (monitor not started)");
+        cpuThermalStatus->setTextFormat(Qt::PlainText);cpuThermalStatus->setWordWrap(true);
+        cpuThermalRow->addWidget(cpuThermalStatus,1);
+        cpuThermalToggle=new QPushButton("Start CPU monitor");cpuThermalToggle->setEnabled(QFileInfo::exists(cliPath()));
+        cpuThermalToggle->setToolTip("Opt-in advisory sensor polling. May affect benchmark measurements. No automatic CPU throttling.");
+        cpuThermalDetails=new QPushButton("CPU sensor details");cpuThermalDetails->setEnabled(false);
+        cpuThermalRow->addWidget(cpuThermalToggle);cpuThermalRow->addWidget(cpuThermalDetails);cl->addLayout(cpuThermalRow);
+        auto* limitation=new QLabel("CPU load is host-wide. CPU thermal readings depend on the platform/provider; advisory only. CPU fan and clock data are unavailable.");
         limitation->setWordWrap(true);limitation->setObjectName("muted");cl->addWidget(limitation);
         layout->addWidget(cpu);
         auto* row=new QHBoxLayout;auto* gpuTitle=new QLabel("GPU compute devices");gpuTitle->setObjectName("section");
@@ -242,13 +340,13 @@ public:
         auto* verifyRow=new QHBoxLayout;
         verifyRow->addWidget(new QLabel("CPU verification workers"));
         verificationWorkers=new QComboBox;verificationWorkers->addItem("1 (serial)",1);verificationWorkers->addItem("2",2);verificationWorkers->addItem("4",4);verificationWorkers->addItem("8",8);
-        verificationWorkers->setToolTip("Every digest is verified. Actual count is capped by reported logical processors. CPU temperature is not monitored.");
+        verificationWorkers->setToolTip("Every digest is verified. Actual count is capped by reported logical processors. CPU temperature is not a workload guard; the optional CPU monitor is advisory.");
         verifyRow->addWidget(verificationWorkers);
         verifyRow->addWidget(new QLabel("Hash cap"));
         diagnosticBudget=new QComboBox;
         diagnosticBudget->addItem("Standard (1,048,576)",primminer::gpu_monitor_standard_hashes);
         diagnosticBudget->addItem("Extended (4,194,304)",primminer::gpu_monitor_extended_hashes);
-        diagnosticBudget->setToolTip("Maximum verified digests; ends at the duration or cap, whichever occurs first. CPU temperature is not monitored. Start with Standard.");
+        diagnosticBudget->setToolTip("Maximum verified digests; ends at the duration or cap, whichever occurs first. CPU temperature is not a workload guard; the optional CPU monitor is advisory. Start with Standard.");
         verifyRow->addWidget(diagnosticBudget,1);
         monitored=new QPushButton("Run monitored test");monitored->setObjectName("primary");verifyRow->addWidget(monitored);layout->addLayout(verifyRow);
         live=new QLabel;live->setTextFormat(Qt::PlainText);live->setWordWrap(true);live->setObjectName("muted");layout->addWidget(live);
@@ -258,6 +356,19 @@ public:
         report=new QPlainTextEdit;report->setReadOnly(true);
         report->setPlaceholderText("Discover local GPUs, then select one for a bounded offline benchmark.");
         report->setMinimumHeight(120);layout->addWidget(report,1);
+        cpuThermalQuery=new QProcess(this);cpuTimeout.setSingleShot(true);
+        connect(cpuThermalToggle,&QPushButton::clicked,this,[this]{toggleCpuThermal();});
+        connect(cpuThermalDetails,&QPushButton::clicked,this,[this]{showCpuThermal();});
+        connect(&cpuPoll,&QTimer::timeout,this,[this]{sampleCpuThermal();});
+        connect(&cpuTimeout,&QTimer::timeout,this,[this]{cpuThermalFailed=true;cpuThermalQuery->kill();});
+        connect(cpuThermalQuery,&QProcess::readyReadStandardOutput,this,[this]{drainCpuThermal();});
+        connect(cpuThermalQuery,&QProcess::readyReadStandardError,this,[this]{cpuThermalQuery->readAllStandardError();});
+        connect(cpuThermalQuery,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus state){
+            drainCpuThermal();finishCpuThermal(code==0&&state==QProcess::NormalExit);
+        });
+        connect(cpuThermalQuery,&QProcess::errorOccurred,this,[this](QProcess::ProcessError e){
+            if(e==QProcess::FailedToStart){cpuThermalFailed=true;finishCpuThermal(false);}
+        });
         query=new QProcess(this);timeout.setSingleShot(true);updateControls();
         if(!discover->isEnabled())status->setText("Local inspection helper not packaged for this platform.");
         connect(discover,&QPushButton::clicked,this,[this]{begin(Mode::Inventory);});
@@ -276,6 +387,8 @@ public:
         });
     }
     ~HardwarePage()override{
+        cpuMonitoring=false;cpuPoll.stop();cpuTimeout.stop();QObject::disconnect(cpuThermalQuery,nullptr,this,nullptr);
+        if(cpuThermalQuery->state()!=QProcess::NotRunning){cpuThermalQuery->kill();cpuThermalQuery->waitForFinished(2000);}
         timeout.stop();QObject::disconnect(query,nullptr,this,nullptr);
         if(query->state()!=QProcess::NotRunning){query->kill();query->waitForFinished(2000);}
     }
@@ -291,7 +404,10 @@ public:
     }
     void smokeCheck(std::function<void(bool)> finished){
         // Exercise the real parser without launching any GPU workload.
-        if(completeEntries("OpenCL GPU entries: 2\n1. Fixture A\n2. Fixture B\n").size()!=2||
+        if(thermalHeader("CPU temperature: 52.0 C (highest reported physical sensor)\nCPU thermal source: Fixture\nSystem thermal state: Unavailable\nCPU thermal sensor entries: 1\nAdvisory read-only telemetry; no freshness or thermal safety guarantee.\n").size()!=3||
+           !thermalHeader("CPU temperature: 999.0 C (highest reported physical sensor)\nCPU thermal source: Fixture\nSystem thermal state: Unavailable\nCPU thermal sensor entries: 1\nAdvisory read-only telemetry; no freshness or thermal safety guarantee.\n").isEmpty()||
+           cpuMonitoring||cpuThermalDetails->isEnabled()||
+           completeEntries("OpenCL GPU entries: 2\n1. Fixture A\n2. Fixture B\n").size()!=2||
            !completeEntries("OpenCL query incomplete\nOpenCL GPU entries: 1\n1. Fixture\n").isEmpty()||
            !completeEntries("OpenCL GPU entries: 2\n1. Fixture\n").isEmpty()||
            !completeEntries("OpenCL GPU entries: 1\n2. Fixture\n").isEmpty()||
