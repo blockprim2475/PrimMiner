@@ -1,5 +1,6 @@
 #include "pow.hpp"
 #include "gpu_target_fixture.hpp"
+#include "gpu_mock_fixture.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -98,6 +99,19 @@ int main(){
         verify_target_flags(w,threshold,start,flags,expected);
         if(threshold==eq&&flags.back()!=1)throw std::runtime_error("Equality was excluded");
     }
+    for(unsigned job:{1u,2u}){
+        auto work=mock_work(job);auto target=mock_target();auto expected=mock_expected(job);
+        if(reference_offsets(work,target,0,mock_nonce_count)!=expected)
+            throw std::runtime_error("mock job serialization/target mismatch");
+        std::vector<std::uint8_t> flags(mock_nonce_count,0xa5);
+        for(unsigned i=0;i<flags.size();++i){
+            opencl_cpu_shim::id=i;
+            opencl_cpu_shim::primminer_target_fixture(work.data(),0,target.data(),flags.data());
+        }
+        if(verify_target_flags(work,target,0,flags,expected)!=expected.size())
+           throw std::runtime_error("mock job target mismatch");
+    }
+    std::cout<<"Two mock node jobs: 512 target flags matched independently generated hits\n";
     std::cout<<"OpenCL kernel CPU-shim reference comparisons: "<<checked
         <<" passed; 8243 target flags checked, 26 fixed candidates matched; corrupted flags rejected\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

@@ -1,6 +1,7 @@
 #include "gpu_selfcheck.hpp"
 #include "gpu_batch_policy.hpp"
 #include "gpu_target_fixture.hpp"
+#include "gpu_mock_fixture.hpp"
 #include "gpu_digest_verifier.hpp"
 #include "gpu_kernel_embedded.hpp"
 #include "hardware_detail.hpp"
@@ -99,7 +100,7 @@ GpuIdentity identity(Info info,ClDevice d){
     // Do not guess a domain or trust enumeration order when KHR identifiers are absent.
     return id;
 }
-GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigned seconds=0,unsigned intensity=0,MonitorProgress progress={},bool persistent_fixture=false,unsigned verification_workers=1,unsigned hash_cap=gpu_monitor_standard_hashes,bool target_fixture=false){
+GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigned seconds=0,unsigned intensity=0,MonitorProgress progress={},bool persistent_fixture=false,unsigned verification_workers=1,unsigned hash_cap=gpu_monitor_standard_hashes,bool target_fixture=false,unsigned mock_job=0){
     GpuSelfcheckResult out;
     if(index<1||index>64){out.state=GpuSelfcheckResult::State::Failed;out.message="Device index must be 1..64";return out;}
     // The CPU-only fixture exercises a fixed test sequence, never the monitored GPU loop.
@@ -132,7 +133,7 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
             const auto blocked=thermal_block(monitor->temperature());
             if(!blocked.empty())throw std::runtime_error(blocked);
         };
-        if(seconds||(target_fixture&&device_type==cl_gpu)){
+        if(seconds||((target_fixture||mock_job)&&device_type==cl_gpu)){
             monitor=std::make_unique<NvidiaMonitor>(identity(info,device));
             if(!monitor->matched()){out.message=monitor->message();return out;}
             thermal_check();
@@ -200,13 +201,13 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
             if(fixture!=0)for(unsigned i=0;i<work.size();++i)work[i]=static_cast<std::uint8_t>(i*31u+fixture*91u);
             batch(work,starts[fixture],17,false);
         }
-        if(target_fixture){
+        if(target_fixture||mock_job){
             // Byte-per-nonce target flags; no full digest readback. Fixed
             // known answers and independent CPU rehash of each positive.
             Resource search(create_kernel(program.value,"primminer_target_fixture",&error),release_kernel);
             handle_check(search,error,"Target kernel creation");
-            auto work=target_fixture_work();
-            const auto target=target_fixture_target();
+            auto work=mock_job?mock_work(mock_job):target_fixture_work();
+            const auto target=mock_job?mock_target():target_fixture_target();
             auto scan=[&](const zeev::Hash& threshold,ClUInt start,std::size_t count,
                           std::span<const unsigned> expected,bool measured){
                 if(!valid_target_batch(start,count))throw std::runtime_error("Invalid target fixture range");
@@ -239,6 +240,10 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
                     out.target_attempted+=static_cast<unsigned>(count);
                     out.target_verified_candidates+=hits;
                     out.target_dispatch_read_seconds+=elapsed;
+                    if(mock_job)for(unsigned i=0;i<count;++i)if(flags[i]){
+                        auto candidate=work;zeev::set_nonce(candidate,start+i);
+                        out.mock_candidates.emplace_back(start+i,zeev::share_hash(candidate,zeev::WorkFormat::ZeevPreparedCommit));
+                    }
                 }else out.target_preflight_flags+=static_cast<unsigned>(count);
             };
             // Exact equality, all/none, and the end of the 32-bit nonce range.
@@ -251,7 +256,11 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
                 scan(threshold,edge,17,expected,false);
             }
             const auto begun=clock::now();
-            for(unsigned offset=0;offset<target_fixture_count;offset+=target_fixture_batch){
+            if(mock_job){
+                const auto expected=mock_expected(mock_job);
+                // Fixed synthetic node header, full exact expected range; one bounded batch.
+                scan(target,0,mock_nonce_count,expected,true);
+            }else for(unsigned offset=0;offset<target_fixture_count;offset+=target_fixture_batch){
                 if(clock::now()-begun>std::chrono::seconds(10))
                     throw std::runtime_error("Target search deadline exceeded");
                 std::vector<unsigned> expected;
@@ -260,7 +269,9 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
                 scan(target,target_fixture_start+offset,target_fixture_batch,expected,true);
             }
             out.target_elapsed_seconds=std::chrono::duration<double>(clock::now()-begun).count();
-            if(out.target_attempted!=target_fixture_count||out.target_verified_candidates!=target_fixture_offsets.size()||
+            if(out.target_attempted!=(mock_job?mock_nonce_count:target_fixture_count)||
+               out.target_verified_candidates!=(mock_job?mock_expected(mock_job).size():target_fixture_offsets.size())||
+               (mock_job&&out.mock_candidates.size()!=out.target_verified_candidates)||
                out.target_preflight_flags!=51||!std::isfinite(out.target_elapsed_seconds)||
                out.target_dispatch_read_seconds<=0||out.target_elapsed_seconds<out.target_dispatch_read_seconds)
                 throw std::runtime_error("Incomplete target fixture result");
@@ -370,7 +381,7 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
                 throw std::runtime_error("Invalid completed persistent diagnostic metrics.");
         }
         out.state=GpuSelfcheckResult::State::Passed;
-        out.message=target_fixture?"Offline target search passed; every expected candidate matched and was CPU-verified. No pool or rewards.":persistent_fixture?"Fixed CPU OpenCL persistent-buffer fixtures passed.":seconds?"Monitored offline test completed; all digests matched CPU reference. No network or mining rewards.":benchmark?"All self-check and benchmark digests matched CPU reference. No network or mining rewards.":
+        out.message=mock_job?"Fixed mock job scan passed; every expected candidate matched and was CPU-verified.":target_fixture?"Offline target search passed; every expected candidate matched and was CPU-verified. No pool or rewards.":persistent_fixture?"Fixed CPU OpenCL persistent-buffer fixtures passed.":seconds?"Monitored offline test completed; all digests matched CPU reference. No network or mining rewards.":benchmark?"All self-check and benchmark digests matched CPU reference. No network or mining rewards.":
             "All fixed fixture digests matched CPU reference. No network or mining rewards.";
     }catch(const std::exception& e){out.state=GpuSelfcheckResult::State::Failed;out.message=e.what();}
     return out;
@@ -379,6 +390,10 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
 GpuSelfcheckResult gpu_selfcheck(unsigned index){return run(cl_gpu,index,false);}
 GpuSelfcheckResult gpu_benchmark(unsigned index){return run(cl_gpu,index,true);}
 GpuSelfcheckResult gpu_target_fixture(unsigned index){return run(cl_gpu,index,false,0,0,{},false,1,gpu_monitor_standard_hashes,true);}
+GpuSelfcheckResult gpu_mock_scan(unsigned index,unsigned job){
+    if(job<1||job>2){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="Mock job must be 1 or 2";return r;}
+    return run(cl_gpu,index,false,0,0,{},false,1,gpu_monitor_standard_hashes,false,job);
+}
 GpuTelemetryReport gpu_telemetry(unsigned index){
     GpuTelemetryReport out;
     if(index<1||index>64){out.message="Device index must be 1..64";return out;}
@@ -401,6 +416,10 @@ GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned i
 }
 GpuSelfcheckResult detail::opencl_cpu_fixture(){return run(cl_cpu,1,false);}
 GpuSelfcheckResult detail::opencl_cpu_target_fixture(){return run(cl_cpu,1,false,0,0,{},false,1,gpu_monitor_standard_hashes,true);}
+GpuSelfcheckResult detail::opencl_cpu_mock_fixture(unsigned job){
+    if(job<1||job>2){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;return r;}
+    return run(cl_cpu,1,false,0,0,{},false,1,gpu_monitor_standard_hashes,false,job);
+}
 GpuSelfcheckResult detail::opencl_cpu_benchmark_fixture(){return run(cl_cpu,1,true);}
 GpuSelfcheckResult detail::opencl_cpu_persistent_fixture(unsigned verification_workers){return run(cl_cpu,1,false,0,0,{},true,verification_workers);}
 }

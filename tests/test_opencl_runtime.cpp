@@ -14,6 +14,14 @@ int main(){
         <<t.target_attempted<<" nonces, "<<t.target_verified_candidates<<" candidates\n";
     if(t.state!=primminer::GpuSelfcheckResult::State::Passed||t.verified_hashes!=68||
         t.target_preflight_flags!=51||t.target_attempted!=8192||t.target_verified_candidates!=26)return 1;
+    for(unsigned job:{1u,2u}){
+        auto m=primminer::detail::opencl_cpu_mock_fixture(job);
+        std::cout<<"CPU OpenCL mock scan "<<job<<": "<<m.message<<"\n";
+        if(m.state!=primminer::GpuSelfcheckResult::State::Passed||m.verified_hashes!=68||
+            m.target_preflight_flags!=51||m.target_attempted!=256||
+            m.mock_candidates.size()!=(job==1?4u:3u)||
+            m.mock_candidates.front().first!=(job==1?12u:39u))return 1;
+    }
     auto b=primminer::detail::opencl_cpu_benchmark_fixture();
     std::cout<<"Bounded CPU OpenCL benchmark fixture: "<<b.device<<"\n"<<b.message
              <<"\nVerified self-check digests: "<<b.verified_hashes<<"\nVerified benchmark digests: "<<b.verified_benchmark_hashes<<"\n";

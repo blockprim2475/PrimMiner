@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $Source = Split-Path -Parent $PSScriptRoot
 $Build = Join-Path $Source 'build-windows-x64'
 $Dist = Join-Path $Source 'dist'
-$Bundle = Join-Path $Dist 'PrimMiner-0.4.11-alpha-Windows-x64-Portable'
+$Bundle = Join-Path $Dist 'PrimMiner-0.4.12-alpha-Windows-x64-Portable'
 $Archive = "$Bundle.zip"
 
 function Invoke-Checked {
@@ -111,6 +111,8 @@ try {
     $env:PRIMMINER_PILOT_EXE = $Pilot
     Invoke-Checked $Python @((Join-Path $Source 'tests\test_pilot.py'),
         (Join-Path $Bundle 'primminer-cli.exe'),'Tests.test_cli_tcp_probe_and_pilot')
+    Invoke-Checked $Python @((Join-Path $Source 'tests\test_gpu_mock_pool.py'),
+        (Join-Path $Bundle 'primminer-cli.exe'),'Tests.test_reject_public_options_and_invalid_index')
 } finally {
     [Environment]::SetEnvironmentVariable('PRIMMINER_PILOT_EXE',$SavedPilot,'Process')
 }
@@ -166,6 +168,7 @@ foreach ($Notice in $PyInstallerNotices) {
         Copy-Item -LiteralPath $Notice -Destination (Join-Path $Notices "PyInstaller-$Index-$(Split-Path -Leaf $Notice)")
     }
 }
+Copy-Item -LiteralPath (Join-Path $Source 'scripts\Run-GPU-Mock-Pool.cmd') -Destination $Bundle
 Copy-Item -LiteralPath (Join-Path $Source 'docs\PORTABLE_README.txt') -Destination (Join-Path $Bundle 'START_HERE.txt')
 @('CPU proof-of-work, exact GPU kernel CPU-shim reference fixtures, hardware counter and multi-device inventory fixtures, and localhost protocol tests passed.',
   'Experimental GPU self-check, bounded benchmark, telemetry guard, adaptive dispatch policy, both diagnostic-budget fixtures and eight-worker verifier and fixed target-flag CPU-shim fixtures included; no physical GPU execution or mining performed by Windows CI.',
@@ -173,6 +176,7 @@ Copy-Item -LiteralPath (Join-Path $Source 'docs\PORTABLE_README.txt') -Destinati
   'Packaged CPU CLI benchmark and bounded parallel test passed.',
   'Packaged GUI CPU session started explicitly, measured completed hashes, stopped and reset Start/Stop controls.',
   'Packaged Qt GUI offscreen startup and CPU benchmark passed.',
+  'Mock-pool CPU surrogate verified stale-job discard, accepted/rejected/unknown acknowledgements, no retries; packaged mock helper rejected invalid index and external endpoint/payout options. No physical GPU mock execution in CI.',
   'Packaged protocol helper subscribed and submitted one independently checked fixture share on localhost.',
   'All four published connection presets and a custom CPU preset verified offline; network actions inactive at startup.',
   'Packaged diagnostic helper --help launched offline; mock-pool authorization used empty password.',

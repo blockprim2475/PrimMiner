@@ -36,7 +36,7 @@ Run monitored test defaults to 5 seconds at low intensity, requires a valid
 temperature below 75 C, and stops scheduling batches at/above that limit or
 if readings disappear. The cutoff is not a hardware safety guarantee. All
 digests are CPU-verified, and no fan, clock or power settings are changed.
-Only the monitored test has the thermal guard; the old benchmark is unchanged.
+The monitored, target-search and GPU mock scans have the thermal guard; the old short benchmark is unchanged.
 0.4.7 reuses buffers and adapts High intensity between 512 and 4096 digests
 per dispatch. Low/Medium retain 128/256 and 10/5 ms pauses. The measured
 loop remains capped at 10 measured seconds; each batch finishes before the
@@ -61,6 +61,17 @@ history. This is advisory, not automatic CPU thermal protection, and
 polling may affect benchmark performance. Do not install an old or
 privileged driver just to enable this feature.
 See docs/CPU_THERMAL_0.4.10.md in source.
+New in 0.4.11: Hardware > Run GPU target search (fixed 8192 nonces).
+New in 0.4.12: close PrimMiner and other GPU workloads; double-click
+Run-GPU-Mock-Pool.cmd to explicitly test GPU entry 1 through three private
+local socketpair sessions. Select Y only if entry 1 is the intended GPU.
+Alternatively invoke the diagnostic helper with gpu-mock-pool --core
+<app-local primminer-cli.exe path> --gpu-index N from a terminal.
+Only fixed synthetic jobs/targets, no host or payout options. The expected
+result is 1024 target nonces, 1 stale batch discarded, 3 local mock
+submissions: 1 accepted, 1 rejected, 1 acknowledgement unknown; 0 retries.
+The tool ends after this bounded suite. No live mining or rewards.
+See docs/GPU_MOCK_POOL_0.4.12.md in source.
 Copper Dark is included free. No developer mining fees or subscriptions.
 Heritage Collection: planned $4.95 USD entire direct-download library.
 Other future premium interfaces: $9.95 each. Theme import is not implemented.
