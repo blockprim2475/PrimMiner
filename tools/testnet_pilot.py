@@ -95,6 +95,19 @@ def connect(args):
 
 
 def main():
+    if len(sys.argv)>1 and sys.argv[1]=="gpu-mock-pool":
+        from gpu_mock_pool import gpu_scanner,run_suite
+        mock=argparse.ArgumentParser(description="Fixed local GPU mock-pool fixture")
+        mock.add_argument("--core",required=True)
+        mock.add_argument("--gpu-index",required=True,type=int)
+        opts=mock.parse_args(sys.argv[2:])
+        try:
+            report=run_suite(gpu_scanner(opts.core,opts.gpu_index),"OpenCL GPU")
+            print(json.dumps(report,indent=2))
+            return 0
+        except Exception as exc:
+            print(f"GPU mock-pool diagnostic failed: {exc}",file=sys.stderr)
+            return 1
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('mode',choices=['probe','pilot'])
     p.add_argument('--host',required=True);p.add_argument('--port',required=True,type=int)

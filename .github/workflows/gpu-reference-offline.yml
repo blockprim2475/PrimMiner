@@ -2,11 +2,12 @@ name: PrimMiner GPU reference fixtures (offline)
 "on":
   workflow_dispatch:
   push:
-    branches: [gpu-reference-0.4.4, gpu-benchmark-0.4.5, gpu-monitoring-0.4.6, gpu-optimization-0.4.7, gpu-parallel-verification-0.4.8, gpu-extended-diagnostics-0.4.9, cpu-thermal-0.4.10, gpu-target-search-0.4.11]
+    branches: [gpu-reference-0.4.4, gpu-benchmark-0.4.5, gpu-monitoring-0.4.6, gpu-optimization-0.4.7, gpu-parallel-verification-0.4.8, gpu-extended-diagnostics-0.4.9, cpu-thermal-0.4.10, gpu-target-search-0.4.11, gpu-mock-pool-0.4.12]
     paths:
       - ".github/workflows/gpu-reference-offline.yml"
       - "src/core/**"
       - "tests/**"
+      - "tools/**"
       - "CMakeLists.txt"
 permissions:
   contents: read

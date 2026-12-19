@@ -2,7 +2,9 @@
 #include <cstdint>
 #include <string>
 #include <functional>
+#include <utility>
 #include "gpu_telemetry.hpp"
+#include "pow.hpp"
 namespace primminer {
 struct GpuSelfcheckResult{
     enum class State{Passed,Unavailable,Failed};
@@ -16,6 +18,7 @@ struct GpuSelfcheckResult{
     bool monitored_hash_cap_reached{};
     double dispatch_read_seconds{},benchmark_wall_seconds{};
     unsigned target_preflight_flags{},target_attempted{},target_verified_candidates{};
+    std::vector<std::pair<std::uint32_t,zeev::Hash>> mock_candidates;
     double target_elapsed_seconds{},target_dispatch_read_seconds{};
     std::string device,message;
 };
@@ -28,6 +31,7 @@ inline constexpr unsigned gpu_benchmark_batch=512;
 GpuSelfcheckResult gpu_benchmark(unsigned one_based_index);
 // Fixed, thermally guarded nonce search; no network or arbitrary input.
 GpuSelfcheckResult gpu_target_fixture(unsigned one_based_index);
+GpuSelfcheckResult gpu_mock_scan(unsigned one_based_index,unsigned job);
 struct GpuTelemetryReport {bool matched{};std::string device,message;GpuTelemetry sample;};
 GpuTelemetryReport gpu_telemetry(unsigned index);
 using MonitorProgress=std::function<void(unsigned,double,const GpuTelemetry&)>;
@@ -38,6 +42,7 @@ namespace detail {
 // Reports CPU-runtime validation, never physical GPU validation.
 GpuSelfcheckResult opencl_cpu_fixture();
 GpuSelfcheckResult opencl_cpu_target_fixture();
+GpuSelfcheckResult opencl_cpu_mock_fixture(unsigned job);
 GpuSelfcheckResult opencl_cpu_benchmark_fixture();
 GpuSelfcheckResult opencl_cpu_persistent_fixture(unsigned verification_workers=1);
 }

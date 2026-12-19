@@ -38,6 +38,21 @@ int main(int argc,char**argv){try{
   }
   return r.state==primminer::GpuSelfcheckResult::State::Passed?0:r.state==primminer::GpuSelfcheckResult::State::Unavailable?3:1;
  }
+ if(argc==4&&std::string(argv[1])=="gpu-mock-scan"){
+  auto parse=[](const char* arg){unsigned v=0;std::string s=arg;auto [end,ec]=std::from_chars(s.data(),s.data()+s.size(),v);if(ec!=std::errc{}||end!=s.data()+s.size())throw std::invalid_argument("Invalid mock scan argument");return v;};
+  const auto index=parse(argv[2]),job=parse(argv[3]);
+  if(index<1||index>64||job<1||job>2)throw std::invalid_argument("GPU entry must be 1..64, mock job 1 or 2");
+  auto r=primminer::gpu_mock_scan(index,job);
+  if(r.state!=primminer::GpuSelfcheckResult::State::Passed){std::cerr<<r.message<<'\n';return r.state==primminer::GpuSelfcheckResult::State::Unavailable?3:1;}
+  std::cout<<"{\"backend\":\"OpenCL GPU\",\"job\":"<<job<<",\"attempted\":"<<r.target_attempted
+           <<",\"verified_digests\":"<<r.verified_hashes<<",\"preflight_flags\":"<<r.target_preflight_flags<<",\"candidates\":[";
+  bool first=true;
+  for(const auto& c:r.mock_candidates){
+   if(!first)std::cout<<',';first=false;
+   std::cout<<"{\"nonce\":"<<c.first<<",\"digest\":\""<<zeev::hex(c.second)<<"\"}";
+  }
+  std::cout<<"]}\n";return 0;
+ }
  if(argc==3&&std::string(argv[1])=="gpu-target-fixture"){
   unsigned index=0;std::string arg=argv[2];auto [end,ec]=std::from_chars(arg.data(),arg.data()+arg.size(),index);
   if(ec!=std::errc{}||end!=arg.data()+arg.size()||index<1||index>64)throw std::invalid_argument("GPU entry must be 1..64");
@@ -103,5 +118,5 @@ int main(int argc,char**argv){try{
   std::cout<<"{\"nonce\":null,\"attempted\":"<<limit<<"}\n";return 0;
  }
  if(argc==3){std::string cmd=argv[1];auto b=zeev::unhex(argv[2]);zeev::Work w{};if(cmd=="node-share")w=zeev::prepare_node_header(b);else if(cmd=="prepared-share"||cmd=="handshake-share"){if(b.size()!=w.size())throw std::invalid_argument("work must be 256 bytes");std::copy(b.begin(),b.end(),w.begin());}else throw std::invalid_argument("unknown command");auto h=zeev::share_hash(w,cmd=="handshake-share"?zeev::WorkFormat::HandshakeMaskHash:zeev::WorkFormat::ZeevPreparedCommit);std::cout<<zeev::hex(h)<<'\n';return 0;}
- std::cout<<"PrimMiner 0.4.11-alpha — offline only\nUsage: primminer-cli cpu-thermal | gpu-inventory | gpu-selfcheck INDEX | gpu-benchmark INDEX | gpu-target-fixture INDEX | gpu-telemetry INDEX | gpu-monitored-test INDEX SECONDS INTENSITY [WORKERS [HASH_CAP]] | benchmark | cpu-test SECONDS WORKERS MAX_HASHES | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START] | scan-node-parallel HEX TARGET LIMIT START WORKERS\n";return argc==1?0:2;
+ std::cout<<"PrimMiner 0.4.12-alpha — offline only\nUsage: primminer-cli cpu-thermal | gpu-inventory | gpu-selfcheck INDEX | gpu-benchmark INDEX | gpu-target-fixture INDEX | gpu-mock-scan INDEX JOB | gpu-telemetry INDEX | gpu-monitored-test INDEX SECONDS INTENSITY [WORKERS [HASH_CAP]] | benchmark | cpu-test SECONDS WORKERS MAX_HASHES | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START] | scan-node-parallel HEX TARGET LIMIT START WORKERS\n";return argc==1?0:2;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
