@@ -25,13 +25,15 @@ int main(){
     require_rejected([]{GpuDigestVerifier v(0);});
     require_rejected([]{GpuDigestVerifier v(3);});
     require_rejected([]{GpuDigestVerifier v(5);});
+    require_rejected([]{GpuDigestVerifier v(9);});
+    require_rejected([]{GpuDigestVerifier v(16);});
     require(gpu_monitored_test(1,5,3,{},3).state==GpuSelfcheckResult::State::Failed);
-    for(unsigned requested:{1u,2u,4u}){
+    for(unsigned requested:{1u,2u,4u,8u}){
         GpuDigestVerifier verifier(requested);
         require(verifier.workers()==std::min(requested,std::max(1u,std::thread::hardware_concurrency())));
         // Vary partition sizes, including fewer hashes than workers and a
         // partial batch. Repeat on the same worker pool.
-        for(unsigned count:{1u,3u,127u,128u,257u,4096u,17u}){
+        for(unsigned count:{1u,3u,7u,8u,9u,127u,128u,257u,4096u,17u}){
             const std::uint32_t start=count==17?std::numeric_limits<std::uint32_t>::max()-16:0x12345678u;
             auto bytes=make_readback(work,start,count);
             verifier.verify(work,start,count,bytes);

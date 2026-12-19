@@ -14,7 +14,7 @@
 namespace primminer {
 namespace {
 unsigned effective_workers(unsigned requested){
-    if(!valid_verifier_workers(requested))throw std::invalid_argument("CPU verification workers must be 1, 2 or 4");
+    if(!valid_verifier_workers(requested))throw std::invalid_argument("CPU verification workers must be 1, 2, 4 or 8");
     return std::min(requested,std::max(1u,std::thread::hardware_concurrency()));
 }
 struct CompareResult {
@@ -59,7 +59,7 @@ struct GpuDigestVerifier::Impl {
     std::uint32_t start=0;
     const zeev::Work* work=nullptr;
     std::span<const std::uint8_t> digests;
-    std::array<CompareResult,4> results{};
+    std::array<CompareResult,gpu_verifier_max_workers> results{};
     std::vector<std::thread> threads;
 
     explicit Impl(unsigned requested):n(effective_workers(requested)){

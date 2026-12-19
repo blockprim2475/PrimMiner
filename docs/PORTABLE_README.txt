@@ -1,4 +1,4 @@
-PrimMiner by BlockPrim | 0.4.8-alpha | Windows x64
+PrimMiner by BlockPrim | 0.4.10-alpha | Windows x64
 =====================================================
 1. Extract the ENTIRE portable ZIP into a local folder.
 2. Double-click PrimMiner.exe. Keep all DLLs, diagnostics and platforms folders.
@@ -39,17 +39,28 @@ digests are CPU-verified, and no fan, clock or power settings are changed.
 Only the monitored test has the thermal guard; the old benchmark is unchanged.
 0.4.7 reuses buffers and adapts High intensity between 512 and 4096 digests
 per dispatch. Low/Medium retain 128/256 and 10/5 ms pauses. The measured
-loop remains capped at 10 seconds or 1,048,576 verified hashes. Each batch
-finishes before the next; an in-flight driver call can extend total time.
-The summary separates dispatch/read, CPU verification and full-loop rates.
-New in 0.4.8: select CPU verification workers (1, 2 or 4; default 1).
-The worker count is limited to reported logical processors, and every
-digest must still match. CPU temperature is not monitored; start with one
-worker and compare two and four only if the computer remains stable.
-The hash cap and GPU temperature guard are unchanged. The final summary
-reports requested and effective workers, dispatch/read and verification
-rates. A shorter run may indicate the same fixed hash cap was reached.
-See docs/GPU_PARALLEL_VERIFICATION_0.4.8.md in the source repository.
+loop remains capped at 10 measured seconds; each batch finishes before the
+next, and an in-flight driver call can extend total time. The summary
+separates dispatch/read, CPU verification and full-loop rates.
+New in 0.4.9: select CPU verification workers 1, 2, 4 or 8 (default 1).
+The worker count is limited to reported logical processors. Every digest
+must still match. Select a hash cap: Standard (1,048,576; default) or
+Extended (4,194,304). No arbitrary larger budgets. Both stop at the
+requested duration or cap, whichever comes first. Use the Standard cap
+first and compare 4 and 8 workers separately. CPU temperature is not a workload guard; do not continue if the host becomes unstable or unusually hot.
+Extended is opt-in, not a sustained mining test. The GPU temperature
+guard and 4096-digest batch maximum are unchanged. The final summary
+reports requested/effective workers, duration and cap, and phase rates.
+See docs/GPU_EXTENDED_DIAGNOSTICS_0.4.9.md in the source repository.
+New in 0.4.10: Hardware > Start CPU monitor (opt-in). Windows reads
+a compatible local LibreHardwareMonitor WMI provider only if already
+available. No driver installation or elevation is requested. If the
+provider or CPU sensors are missing, temperature is Unavailable.
+CPU sensor details shows labelled readings, query timestamps and recent
+history. This is advisory, not automatic CPU thermal protection, and
+polling may affect benchmark performance. Do not install an old or
+privileged driver just to enable this feature.
+See docs/CPU_THERMAL_0.4.10.md in source.
 Copper Dark is included free. No developer mining fees or subscriptions.
 Heritage Collection: planned $4.95 USD entire direct-download library.
 Other future premium interfaces: $9.95 each. Theme import is not implemented.
