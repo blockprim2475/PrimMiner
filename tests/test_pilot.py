@@ -202,7 +202,22 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'disconnected'):s.receive()
         a,b=socket.socketpair()
         with a,b:
-            s=Session(a);b.sendall(b'x'*65536)
-            with self.assertRaisesRegex(ValueError,'oversized'):s.receive()
+            # Darwin socketpair buffers can be smaller than MAX_LINE.
+            # Send concurrently so the fixture never blocks before receive().
+            s=Session(a);b.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,4096)
+            b.settimeout(5);errors=[]
+            def send_oversize():
+                try:
+                    b.sendall(b'x'*65536)
+                except OSError as exc:
+                    errors.append(exc)
+            sender=threading.Thread(target=send_oversize,daemon=True)
+            sender.start()
+            try:
+                with self.assertRaisesRegex(ValueError,'oversized'):s.receive()
+            finally:
+                sender.join(6)
+            self.assertFalse(sender.is_alive())
+            self.assertEqual(errors,[])
 
 if __name__=='__main__':unittest.main(verbosity=2)
