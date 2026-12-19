@@ -64,7 +64,7 @@ class HardwarePage final : public QWidget {
     QStringList cpuThermalHistory;
     std::optional<double> cpuThermalPeak;
     bool cpuMonitoring=false,cpuThermalFailed=false;
-    QPushButton *discover,*gpuTest,*cancel,*telemetry,*monitored;
+    QPushButton *discover,*gpuTest,*cancel,*telemetry,*monitored,*targetSearch;
     QSpinBox* duration;
     QComboBox* intensity;
     QComboBox* verificationWorkers;
@@ -72,7 +72,7 @@ class HardwarePage final : public QWidget {
     QLabel* live;
     GpuSampleChart* chart;
     qsizetype sampleOffset=0;
-    enum class Mode{Inventory,Benchmark,Telemetry,Monitored};
+    enum class Mode{Inventory,Benchmark,Telemetry,Monitored,TargetSearch};
     Mode mode=Mode::Inventory;
     QComboBox* gpuEntry;
     QPlainTextEdit* report;
@@ -144,6 +144,7 @@ class HardwarePage final : public QWidget {
                 if(!cpuThermalPeak||temp>*cpuThermalPeak)cpuThermalPeak=temp;
                 first=QString("CPU temperature: %1 C | Peak sampled: %2 C").arg(temp,0,'f',1).arg(*cpuThermalPeak,0,'f',1);
             }
+            if(!m.hasMatch())first+=" (no compatible physical CPU reading exposed)";
             cpuThermalStatus->setText(first+"  |  "+header[2]+"\n"+header[1]+"  |  Queried "+stamp);
             cpuThermalReport=stamp+"\n"+text;
             cpuThermalHistory<<stamp+"  "+header[0]+"  |  "+header[2]+"  |  "+header[1];
@@ -168,7 +169,7 @@ class HardwarePage final : public QWidget {
     void showCpuThermal(){
         QDialog dialog(this);dialog.setWindowTitle("CPU thermal readings");dialog.resize(700,490);
         auto* l=new QVBoxLayout(&dialog);auto* text=new QPlainTextEdit;
-        text->setReadOnly(true);text->setPlainText("Last completed query (not necessarily a fresh sensor sample):\n"+cpuThermalReport+
+        text->setReadOnly(true);text->setPlainText("A completed query with no compatible physical CPU sensor value is not a polling failure. Failed or timed-out queries are reported separately. PrimMiner does not install a sensor driver.\n\nLast completed query (not necessarily a fresh sensor sample):\n"+cpuThermalReport+
             "\n\nRecent query history (up to 60, not synchronized to GPU batches):\n"+cpuThermalHistory.join("\n"));
         l->addWidget(text);auto* close=new QPushButton("Close");l->addWidget(close);
         connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);dialog.exec();
@@ -195,6 +196,7 @@ class HardwarePage final : public QWidget {
         gpuTest->setEnabled(idle&&gpuEntry->count()>0);
         telemetry->setEnabled(idle&&gpuEntry->count()>0);
         monitored->setEnabled(idle&&gpuEntry->count()>0);
+        targetSearch->setEnabled(idle&&gpuEntry->count()>0);
         duration->setEnabled(idle);intensity->setEnabled(idle);verificationWorkers->setEnabled(idle);diagnosticBudget->setEnabled(idle);
         cancel->setEnabled(benchmarking&&!cancelled&&!timedOut);
     }
@@ -245,6 +247,16 @@ class HardwarePage final : public QWidget {
                 report->setPlainText(QString::fromUtf8(output.mid(summaryStart))+"\n"+inventoryText+"\n\n"+QString::fromUtf8(output.left(summaryStart)));
             }else report->setPlainText(inventoryText+"\n\n"+QString::fromUtf8(output));
             gpuEntry->clear();
+        }else if(mode==Mode::TargetSearch){
+            ok=baseOk&&output.contains("Offline target search passed; every expected candidate matched and was CPU-verified.")&&
+                output.contains("Verified digests: 68\n")&&output.contains("Target preflight flags: 51\n")&&
+                output.contains("Completed target nonces: 8192\n")&&
+                output.contains("Expected and CPU-verified candidates: 26\n")&&output.contains("Bounded offline sample only");
+            status->setText(ok?"Offline target search passed. Rediscover before another test.":
+                cancelled?"Target search cancelled. No result accepted.":timedOut?"Target search timed out. No result accepted.":
+                "Target search blocked or failed. No result accepted.");
+            report->setPlainText(QString::fromUtf8(output)+"\n"+inventoryText);
+            gpuEntry->clear();
         }else if(wasBenchmark){
             ok=baseOk&&output.contains("Verified digests: 68\n")&&
                 output.contains("Verified benchmark digests: 4096\n")&&output.contains("Batch dispatch + read rate:")&&
@@ -272,12 +284,12 @@ class HardwarePage final : public QWidget {
         if(smokeDone){auto callback=std::move(smokeDone);callback(ok);}
     }
     void begin(Mode requested){
-        const bool benchmark=requested==Mode::Benchmark||requested==Mode::Monitored;
+        const bool benchmark=requested==Mode::Benchmark||requested==Mode::Monitored||requested==Mode::TargetSearch;
         if(checking||otherActive||query->state()!=QProcess::NotRunning||!QFileInfo::exists(cliPath()))return;
         if(benchmark){
             if(gpuEntry->currentIndex()<0||(canWork&&!canWork()))return;
             const auto selected=gpuEntry->currentText();
-            const auto message=requested==Mode::Monitored?QString("Run a monitored offline test on %1 for up to %2 measured seconds or %4 verified digests, whichever comes first? High intensity adapts batches up to 4096 digests. Only an exactly matched NVIDIA temperature sensor can authorize work. Stops at 75 C or a missing reading between batches; this is not a hardware safety guarantee. Every synthetic digest is CPU-verified using up to %3 workers. CPU temperature is not a workload guard; the optional CPU monitor is advisory. No network or rewards.").arg(selected).arg(duration->value()).arg(verificationWorkers->currentData().toInt()).arg(diagnosticBudget->currentData().toUInt()):QString("Run a short offline test on %1? The test first verifies 68 fixed digests, "
+            const auto message=requested==Mode::TargetSearch?QString("Run a fixed offline target search on %1? The GPU checks 68 digest fixtures, 51 target flags and 8,192 fixed synthetic nonces. All 26 expected candidates must match and be CPU-verified. Exact NVIDIA temperature matching below 75 C is required between batches. No pool, wallet, rewards or sustained mining.").arg(selected):requested==Mode::Monitored?QString("Run a monitored offline test on %1 for up to %2 measured seconds or %4 verified digests, whichever comes first? High intensity adapts batches up to 4096 digests. Only an exactly matched NVIDIA temperature sensor can authorize work. Stops at 75 C or a missing reading between batches; this is not a hardware safety guarantee. Every synthetic digest is CPU-verified using up to %3 workers. CPU temperature is not a workload guard; the optional CPU monitor is advisory. No network or rewards.").arg(selected).arg(duration->value()).arg(verificationWorkers->currentData().toInt()).arg(diagnosticBudget->currentData().toUInt()):QString("Run a short offline test on %1? The test first verifies 68 fixed digests, "
                 "then measures at most 4096 synthetic hashes in eight bounded batches. Every digest is compared "
                 "with the CPU reference. No share, wallet or pool connection. Temperature guarding is not enabled for this short benchmark; cancel if your computer becomes unstable.").arg(selected);
             QMessageBox confirmation(QMessageBox::Question,"Confirm local GPU benchmark",message,
@@ -291,15 +303,16 @@ class HardwarePage final : public QWidget {
         const int index=gpuEntry->currentData().toInt();
         if(requested==Mode::Inventory){gpuEntry->clear();report->clear();inventoryText.clear();}
         else if(index<1){checking=false;benchmarking=false;updateControls();return;}
-        status->setText(requested==Mode::Monitored?"Checking thermal guard and running monitored offline test…":requested==Mode::Telemetry?"Querying read-only GPU telemetry…":benchmark?"Running bounded GPU benchmark and CPU verification…":"Querying local OpenCL driver…");
+        status->setText(requested==Mode::TargetSearch?"Checking GPU thermal guard and searching fixed target fixture…":requested==Mode::Monitored?"Checking thermal guard and running monitored offline test…":requested==Mode::Telemetry?"Querying read-only GPU telemetry…":benchmark?"Running bounded GPU benchmark and CPU verification…":"Querying local OpenCL driver…");
         updateControls();
         if(benchmark&&workChanged)workChanged();
         query->setProgram(cliPath());
         if(requested==Mode::Monitored)query->setArguments({"gpu-monitored-test",QString::number(index),QString::number(duration->value()),QString::number(intensity->currentData().toInt()),QString::number(verificationWorkers->currentData().toInt()),QString::number(diagnosticBudget->currentData().toUInt())});
+        else if(requested==Mode::TargetSearch)query->setArguments({"gpu-target-fixture",QString::number(index)});
         else if(requested==Mode::Telemetry)query->setArguments({"gpu-telemetry",QString::number(index)});
         else query->setArguments(benchmark?QStringList{"gpu-benchmark",QString::number(index)}:QStringList{"gpu-inventory"});
         query->setWorkingDirectory(QCoreApplication::applicationDirPath());
-        timeout.start(requested==Mode::Monitored?45000:benchmark?30000:10000);query->start();
+        timeout.start((requested==Mode::Monitored||requested==Mode::TargetSearch)?45000:benchmark?30000:10000);query->start();
     }
 public:
     explicit HardwarePage(QWidget* parent=nullptr):QWidget(parent){
@@ -349,6 +362,10 @@ public:
         diagnosticBudget->setToolTip("Maximum verified digests; ends at the duration or cap, whichever occurs first. CPU temperature is not a workload guard; the optional CPU monitor is advisory. Start with Standard.");
         verifyRow->addWidget(diagnosticBudget,1);
         monitored=new QPushButton("Run monitored test");monitored->setObjectName("primary");verifyRow->addWidget(monitored);layout->addLayout(verifyRow);
+        auto* searchRow=new QHBoxLayout;
+        searchRow->addWidget(new QLabel("Fixed nonce search · offline"));
+        searchRow->addStretch();
+        targetSearch=new QPushButton("Run GPU target search");targetSearch->setObjectName("primary");searchRow->addWidget(targetSearch);layout->addLayout(searchRow);
         live=new QLabel;live->setTextFormat(Qt::PlainText);live->setWordWrap(true);live->setObjectName("muted");layout->addWidget(live);
         chart=new GpuSampleChart;layout->addWidget(chart);
         status=new QLabel("Not queried. Discover local GPU entries before testing.");
@@ -375,6 +392,7 @@ public:
         connect(gpuTest,&QPushButton::clicked,this,[this]{begin(Mode::Benchmark);});
         connect(telemetry,&QPushButton::clicked,this,[this]{begin(Mode::Telemetry);});
         connect(monitored,&QPushButton::clicked,this,[this]{begin(Mode::Monitored);});
+        connect(targetSearch,&QPushButton::clicked,this,[this]{begin(Mode::TargetSearch);});
         connect(cancel,&QPushButton::clicked,this,[this]{cancelBenchmark();});
         connect(&timeout,&QTimer::timeout,this,[this]{timedOut=true;failed=true;query->kill();updateControls();});
         connect(query,&QProcess::readyReadStandardOutput,this,[this]{drain();});
@@ -412,7 +430,7 @@ public:
            !completeEntries("OpenCL GPU entries: 2\n1. Fixture\n").isEmpty()||
            !completeEntries("OpenCL GPU entries: 1\n2. Fixture\n").isEmpty()||
            query->state()!=QProcess::NotRunning||!discover->isEnabled()||gpuTest->isEnabled()||
-           telemetry->isEnabled()||monitored->isEnabled()||verificationWorkers->currentData().toInt()!=1||
+           telemetry->isEnabled()||monitored->isEnabled()||targetSearch->isEnabled()||verificationWorkers->currentData().toInt()!=1||
            verificationWorkers->count()!=4||verificationWorkers->findData(8)<0||
            diagnosticBudget->count()!=2||diagnosticBudget->currentData().toUInt()!=primminer::gpu_monitor_standard_hashes||
            diagnosticBudget->findData(primminer::gpu_monitor_extended_hashes)<0||cancel->isEnabled()||!report->toPlainText().isEmpty()){

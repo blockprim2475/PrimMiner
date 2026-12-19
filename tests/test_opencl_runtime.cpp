@@ -9,6 +9,11 @@ int main(){
     // Explicitly invoked only on an installed CPU OpenCL runtime. A skipped or
     // unavailable runtime does not count as a validation success.
     if(r.state!=primminer::GpuSelfcheckResult::State::Passed||r.verified_hashes!=68)return 1;
+    auto t=primminer::detail::opencl_cpu_target_fixture();
+    std::cout<<"CPU OpenCL target search fixture: "<<t.message<<"\n"
+        <<t.target_attempted<<" nonces, "<<t.target_verified_candidates<<" candidates\n";
+    if(t.state!=primminer::GpuSelfcheckResult::State::Passed||t.verified_hashes!=68||
+        t.target_preflight_flags!=51||t.target_attempted!=8192||t.target_verified_candidates!=26)return 1;
     auto b=primminer::detail::opencl_cpu_benchmark_fixture();
     std::cout<<"Bounded CPU OpenCL benchmark fixture: "<<b.device<<"\n"<<b.message
              <<"\nVerified self-check digests: "<<b.verified_hashes<<"\nVerified benchmark digests: "<<b.verified_benchmark_hashes<<"\n";
