@@ -160,10 +160,10 @@ class Session:
             raise ValueError('invalid message')
         return msg
 
-    def drain_notifications(self):
+    def drain_notifications(self, deadline=None):
         # Observe already queued job/difficulty changes before hashing or submitting.
         # A remote change may still race the submission; the pool is authoritative.
-        deadline = time.monotonic() + 5
+        deadline = min(deadline, time.monotonic() + 5) if deadline is not None else time.monotonic() + 5
         for _ in range(128):
             pending = isinstance(self.sock, ssl.SSLSocket) and self.sock.pending()
             if not self.buffer and not pending and not select.select([self.sock], [], [], 0)[0]:
@@ -188,12 +188,14 @@ class Session:
         else:
             raise ValueError('unsupported notification')
 
-    def call(self, method, params):
+    def call(self, method, params, deadline=None):
         self.next_id += 1
         ident = self.next_id
-        self.sock.settimeout(5)
+        deadline = min(deadline, time.monotonic() + 5) if deadline is not None else time.monotonic() + 5
+        remaining = deadline-time.monotonic()
+        if remaining <= 0: raise TimeoutError("pool request deadline reached")
+        self.sock.settimeout(remaining)
         self.sock.sendall((json.dumps({'id':ident,'method':method,'params':params},separators=(',',':'))+'\n').encode())
-        deadline = time.monotonic() + 5
         for _ in range(128):
             msg = self.receive(deadline)
             if msg.get('method') is not None:
@@ -207,7 +209,7 @@ class Session:
         raise ValueError('too many notifications')
 
     def subscribe(self):
-        result = self.call('mining.subscribe',['PrimMiner/0.4.8-alpha'])
+        result = self.call('mining.subscribe',['PrimMiner/0.4.13-alpha'])
         if not isinstance(result,list) or len(result)!=3 or type(result[2]) is not int or result[2]!=4:
             raise ValueError('unsupported subscription result')
         self.extra1 = hx(result[1],4)
@@ -217,8 +219,8 @@ class Session:
             raise ValueError('authorization failed')
         self.authorized = True
 
-    def wait_job(self):
-        deadline = time.monotonic() + 5
+    def wait_job(self, deadline=None):
+        deadline = min(deadline, time.monotonic() + 5) if deadline is not None else time.monotonic() + 5
         for _ in range(128):
             if self.job is not None and self.difficulty is not None:
                 return

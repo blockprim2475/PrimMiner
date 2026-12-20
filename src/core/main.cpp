@@ -38,6 +38,29 @@ int main(int argc,char**argv){try{
   }
   return r.state==primminer::GpuSelfcheckResult::State::Passed?0:r.state==primminer::GpuSelfcheckResult::State::Unavailable?3:1;
  }
+ if(argc==8&&std::string(argv[1])=="gpu-pilot-scan"){
+  auto parse=[](const char* arg){std::uint32_t v=0;std::string s=arg;auto [end,ec]=std::from_chars(s.data(),s.data()+s.size(),v);if(ec!=std::errc{}||end!=s.data()+s.size())throw std::invalid_argument("Invalid GPU pilot integer");return v;};
+  const auto index=parse(argv[2]),count=parse(argv[5]),start=parse(argv[6]);
+  if(std::string(argv[7])!="--confirm-local-gpu")throw std::invalid_argument("Explicit --confirm-local-gpu is required");
+  if(index<1||index>64||count<1||count>primminer::gpu_pilot_batch_max||
+     std::uint64_t(start)+count>(std::uint64_t{1}<<32))throw std::invalid_argument("Invalid GPU pilot index or nonce range");
+  if(std::string(argv[3]).size()!=472||std::string(argv[4]).size()!=64)throw std::invalid_argument("GPU pilot expects 236-byte node header and 32-byte target");
+  auto raw=zeev::unhex(argv[3]);auto target_bytes=zeev::unhex(argv[4]);
+  // Only the inspected node layout: zero nonce, upper time, tree/reserved and mask.
+  auto zero=[&](unsigned a,unsigned b){return std::all_of(raw.begin()+a,raw.begin()+b,[](auto x){return x==0;});};
+  if(!zero(0,4)||!zero(8,12)||!zero(44,76)||!zero(84,132)||!zero(204,236))
+    throw std::invalid_argument("Unsupported GPU pilot header layout");
+  auto work=zeev::prepare_node_header(raw);zeev::Hash target{};
+  std::copy(target_bytes.begin(),target_bytes.end(),target.begin());
+  auto r=primminer::gpu_pilot_scan(index,work,target,start,count);
+  if(r.state!=primminer::GpuSelfcheckResult::State::Passed){std::cerr<<r.message<<'\n';return r.state==primminer::GpuSelfcheckResult::State::Unavailable?3:1;}
+  std::cout<<"{\"backend\":\"OpenCL GPU\",\"start\":"<<start<<",\"attempted\":"<<r.target_attempted
+           <<",\"verified_digests\":"<<r.verified_hashes<<",\"preflight_flags\":"<<r.target_preflight_flags
+           <<",\"verified_flags\":"<<r.target_attempted<<",\"candidate_count\":"<<r.target_verified_candidates<<",\"nonce\":";
+  if(r.mock_candidates.empty())std::cout<<"null";
+  else std::cout<<r.mock_candidates.front().first<<",\"digest\":\""<<zeev::hex(r.mock_candidates.front().second)<<"\"";
+  std::cout<<"}\n";return 0;
+ }
  if(argc==4&&std::string(argv[1])=="gpu-mock-scan"){
   auto parse=[](const char* arg){unsigned v=0;std::string s=arg;auto [end,ec]=std::from_chars(s.data(),s.data()+s.size(),v);if(ec!=std::errc{}||end!=s.data()+s.size())throw std::invalid_argument("Invalid mock scan argument");return v;};
   const auto index=parse(argv[2]),job=parse(argv[3]);
@@ -118,5 +141,5 @@ int main(int argc,char**argv){try{
   std::cout<<"{\"nonce\":null,\"attempted\":"<<limit<<"}\n";return 0;
  }
  if(argc==3){std::string cmd=argv[1];auto b=zeev::unhex(argv[2]);zeev::Work w{};if(cmd=="node-share")w=zeev::prepare_node_header(b);else if(cmd=="prepared-share"||cmd=="handshake-share"){if(b.size()!=w.size())throw std::invalid_argument("work must be 256 bytes");std::copy(b.begin(),b.end(),w.begin());}else throw std::invalid_argument("unknown command");auto h=zeev::share_hash(w,cmd=="handshake-share"?zeev::WorkFormat::HandshakeMaskHash:zeev::WorkFormat::ZeevPreparedCommit);std::cout<<zeev::hex(h)<<'\n';return 0;}
- std::cout<<"PrimMiner 0.4.12-alpha — offline only\nUsage: primminer-cli cpu-thermal | gpu-inventory | gpu-selfcheck INDEX | gpu-benchmark INDEX | gpu-target-fixture INDEX | gpu-mock-scan INDEX JOB | gpu-telemetry INDEX | gpu-monitored-test INDEX SECONDS INTENSITY [WORKERS [HASH_CAP]] | benchmark | cpu-test SECONDS WORKERS MAX_HASHES | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START] | scan-node-parallel HEX TARGET LIMIT START WORKERS\n";return argc==1?0:2;
+ std::cout<<"PrimMiner 0.4.13-alpha — offline only\nUsage: primminer-cli cpu-thermal | gpu-inventory | gpu-selfcheck INDEX | gpu-benchmark INDEX | gpu-target-fixture INDEX | gpu-mock-scan INDEX JOB | gpu-pilot-scan INDEX HEADER TARGET COUNT START --confirm-local-gpu | gpu-telemetry INDEX | gpu-monitored-test INDEX SECONDS INTENSITY [WORKERS [HASH_CAP]] | benchmark | cpu-test SECONDS WORKERS MAX_HASHES | prepared-share HEX | handshake-share HEX | node-share HEX | scan-node HEX TARGET LIMIT [START] | scan-node-parallel HEX TARGET LIMIT START WORKERS\n";return argc==1?0:2;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

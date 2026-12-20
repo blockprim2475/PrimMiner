@@ -1,4 +1,4 @@
-PrimMiner by BlockPrim | 0.4.10-alpha | Windows x64
+PrimMiner by BlockPrim | 0.4.13-alpha | Windows x64
 =====================================================
 1. Extract the ENTIRE portable ZIP into a local folder.
 2. Double-click PrimMiner.exe. Keep all DLLs, diagnostics and platforms folders.
@@ -29,7 +29,7 @@ PrimMiner by BlockPrim | 0.4.10-alpha | Windows x64
 
 The probe and pilot are explicit, bounded diagnostic actions, not continuous
 mining. A normal pool target may yield no candidate in this CPU budget.
-No background mining, autostart, live GPU/ASIC mining or wallet is provided.
+No background mining, autostart, continuous GPU/ASIC mining or wallet is provided.
 
 New: Hardware > Read GPU sensors (NVIDIA NVML only; exact device identity required).
 Run monitored test defaults to 5 seconds at low intensity, requires a valid
@@ -72,6 +72,14 @@ result is 1024 target nonces, 1 stale batch discarded, 3 local mock
 submissions: 1 accepted, 1 rejected, 1 acknowledgement unknown; 0 retries.
 The tool ends after this bounded suite. No live mining or rewards.
 See docs/GPU_MOCK_POOL_0.4.12.md in source.
+New in 0.4.13: close PrimMiner and other GPU workloads; double-click
+Run-GPU-Variable-Pilot.cmd for the private local variable-job GPU validation.
+Choose Y only if entry 1 is the intended device. Same expected counters as
+0.4.12, now through the variable-job scanner. Provide the complete JSON and
+exit code. No pool endpoint, payout address or public network connection.
+Do not run the separate operator-gated testnet CLI pilot before this
+physical fixture passes and the pool operator confirms settings.
+See docs/GPU_TESTNET_PILOT_0.4.13.md in source.
 Copper Dark is included free. No developer mining fees or subscriptions.
 Heritage Collection: planned $4.95 USD entire direct-download library.
 Other future premium interfaces: $9.95 each. Theme import is not implemented.
