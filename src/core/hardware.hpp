@@ -24,5 +24,7 @@ struct GpuInventory {
 // Read-only OpenCL device enumeration. No contexts, jobs or kernel execution.
 // Driver entries can duplicate physical devices and do not prove mining support.
 GpuInventory discover_opencl_gpus();
+// Shared CLI/UI inventory protocol notice, not a permission to execute GPU work.
+inline constexpr char gpu_inventory_notice[] = "Read-only inventory; entries are not necessarily unique physical devices. Continuous GPU mining is not implemented; bounded CLI diagnostics are separate.";
 std::string format_gpu_inventory(const GpuInventory& inventory);
 }

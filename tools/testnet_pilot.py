@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Developer-only testnet probe and one-share CPU pilot, explicitly invoked.
+"""Developer-only testnet probe and one-share CPU/GPU pilot, explicitly invoked.
 No mainnet mode, default endpoint, private keys, background mining, or retries.
 """
 import argparse
@@ -70,10 +70,10 @@ def config(args):
         raise ValueError('explicit --confirm-testnet is required; verify network identity with pool operator')
     if not re.fullmatch(r'[A-Za-z0-9.-]{1,253}',args.host) or args.host.startswith('.') or not 1<=args.port<=65535:
         raise ValueError('specify a hostname or IPv4 address and valid port, not a URL')
-    if args.mode=='pilot':
+    if args.mode in ('pilot','gpu-pilot'):
         if not getattr(args,'confirm_payout',False):
             raise ValueError('explicit --confirm-payout is required: independently verify testnet wallet ownership and pool multiplier')
-        if args.host.lower().rstrip('.')=='testpool.zeevcoin.com' and args.port!=13037:
+        if args.mode=='pilot' and args.host.lower().rstrip('.')=='testpool.zeevcoin.com' and args.port!=13037:
             raise ValueError('this bounded CPU pilot only uses the published CPU listener (13037); other published profiles are probe-only')
         if not args.worker or not valid_worker(args.worker):
             raise ValueError('pilot requires a checksummed ZEEV testnet Base58 or zv1 witness v0 payout address, optionally .worker')
@@ -81,7 +81,23 @@ def config(args):
             raise ValueError('pilot requires the built primminer-cli executable path')
         if not 1<=args.hash_limit<=1000000 or not 1<=args.batch<=50000:
             raise ValueError('hash limit 1..1000000; batch 1..50000')
+        if args.mode=='gpu-pilot' and args.multiplier is None:
+            raise ValueError('GPU pilot requires explicit operator-confirmed --multiplier')
         share_target(1,args.multiplier)
+        if args.mode=='gpu-pilot':
+            from gpu_pilot import HASH_CAP,BATCH_MAX
+            if args.host.lower()!='testpool.zeevcoin.com' or args.port!=13038:
+                raise ValueError('GPU pilot restricted to previously published testnet GPU profile; reconfirm with operator')
+            if not getattr(args,'confirm_gpu',False) or not 1<=getattr(args,'gpu_index',0)<=64:
+                raise ValueError('explicit --confirm-gpu and local GPU index 1..64 required')
+            if not getattr(args,'confirm_local_fixture',False):
+                raise ValueError('explicit --confirm-local-fixture required after successful physical variable-job fixture')
+            if not getattr(args,'confirm_submit',False):
+                raise ValueError('explicit --confirm-submit required for at most one testnet share')
+            if args.worker.startswith('zv1'):
+                raise ValueError('GPU pilot requires testnet Base58 address (witness prefix is shared with mainnet)')
+            if not 1<=args.hash_limit<=HASH_CAP or not 1<=args.batch<=BATCH_MAX:
+                raise ValueError('GPU pilot limit 1..8192 and batch 1..2048')
 
 
 def connect(args):
@@ -95,6 +111,19 @@ def connect(args):
 
 
 def main():
+    if len(sys.argv)>1 and sys.argv[1]=="gpu-pilot-fixture":
+        from gpu_pilot import gpu_scanner,run_private_suite
+        fixture=argparse.ArgumentParser(description="Private variable-job GPU pilot fixture")
+        fixture.add_argument("--core",required=True)
+        fixture.add_argument("--gpu-index",required=True,type=int)
+        fixture.add_argument("--confirm-gpu",required=True,action="store_true")
+        opts=fixture.parse_args(sys.argv[2:])
+        try:
+            print(json.dumps(run_private_suite(gpu_scanner(opts.core,opts.gpu_index)),indent=2))
+            return 0
+        except Exception as exc:
+            print(f"GPU variable-job pilot fixture failed: {exc}",file=sys.stderr)
+            return 1
     if len(sys.argv)>1 and sys.argv[1]=="gpu-mock-pool":
         from gpu_mock_pool import gpu_scanner,run_suite
         mock=argparse.ArgumentParser(description="Fixed local GPU mock-pool fixture")
@@ -109,16 +138,23 @@ def main():
             print(f"GPU mock-pool diagnostic failed: {exc}",file=sys.stderr)
             return 1
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('mode',choices=['probe','pilot'])
+    p.add_argument('mode',choices=['probe','pilot','gpu-pilot'])
     p.add_argument('--host',required=True);p.add_argument('--port',required=True,type=int)
     p.add_argument('--transport',choices=['tls','tcp'],default='tls')
     p.add_argument('--confirm-testnet',action='store_true',help='operator confirmed this is a testnet listener')
-    p.add_argument('--confirm-payout',action='store_true',help='independently verified payout address in your own testnet wallet and pool CPU multiplier')
+    p.add_argument('--confirm-payout',action='store_true',help='independently verified payout address in your own testnet wallet and pool multiplier')
     p.add_argument('--worker',help='testnet payout address, optionally .worker; not a private key')
     p.add_argument('--core',help='path to built primminer-cli executable')
-    p.add_argument('--multiplier',type=float,default=1.0,help='source default 1.0; confirm deployed pool settings')
-    p.add_argument('--hash-limit',type=int,default=50000);p.add_argument('--batch',type=int,default=4096)
+    p.add_argument('--multiplier',type=float,help='operator-confirmed deployed multiplier; required for GPU pilot')
+    p.add_argument('--hash-limit',type=int);p.add_argument('--batch',type=int)
+    p.add_argument('--gpu-index',type=int,default=0)
+    p.add_argument('--confirm-gpu',action='store_true',help='explicitly authorize bounded local GPU work')
+    p.add_argument('--confirm-local-fixture',action='store_true',help='attest this GPU passed the local variable-job fixture in this build')
+    p.add_argument('--confirm-submit',action='store_true',help='authorize at most one testnet share attempt')
     args=p.parse_args()
+    if args.multiplier is None and args.mode!='gpu-pilot':args.multiplier=1.0
+    if args.hash_limit is None:args.hash_limit=8192 if args.mode=='gpu-pilot' else 50000
+    if args.batch is None:args.batch=2048 if args.mode=='gpu-pilot' else 4096
     try:
         config(args)
         with connect(args) as sock:
@@ -133,8 +169,13 @@ def main():
                             'extranonce2_bytes':4,'network':'operator-declared testnet; not independently authenticated'}
                 else:
                     session.authorize(args.worker)
-                    result=session.run_bounded(args.worker,str(Path(args.core).resolve()),args.multiplier,args.hash_limit,args.batch,secrets.token_bytes(4))
-                    result['mode']='pilot';result['network']='operator-declared testnet; not independently authenticated'
+                    if args.mode=='gpu-pilot':
+                        from gpu_pilot import gpu_scanner,run_bounded
+                        result=run_bounded(session,args.worker,gpu_scanner(args.core,args.gpu_index),
+                                           args.multiplier,args.hash_limit,args.batch,secrets.token_bytes(4))
+                    else:
+                        result=session.run_bounded(args.worker,str(Path(args.core).resolve()),args.multiplier,args.hash_limit,args.batch,secrets.token_bytes(4))
+                    result['mode']=args.mode;result['network']='operator-declared testnet; not independently authenticated'
                 print(json.dumps(result,indent=2))
                 return 0 if args.mode=='probe' or result.get('accepted') is True else 3
             finally:session.close()

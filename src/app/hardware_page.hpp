@@ -269,7 +269,7 @@ class HardwarePage final : public QWidget {
             // Require a fresh discovery and explicit command for every test.
             gpuEntry->clear();
         }else{
-            ok=baseOk&&output.contains("OpenCL GPU entries:")&&output.contains("GPU mining is not implemented.");
+            ok=baseOk&&output.contains("OpenCL GPU entries:")&&output.contains(primminer::gpu_inventory_notice);
             inventoryText=ok?QString::fromUtf8(output):QString();
             if(ok)inventoryText.replace("\r\n","\n");
             gpuEntry->clear();const auto names=completeEntries(inventoryText);

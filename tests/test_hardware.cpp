@@ -60,6 +60,11 @@ int main(){
     require(inventory.devices[0].name=="Test GPU A"&&inventory.devices[0].global_memory_bytes==8192ULL*1024*1024&&inventory.devices[0].compute_units==24,"queried metadata");
     require(!inventory.devices[1].global_memory_bytes,"unavailable memory is not fabricated");
     auto report=format_gpu_inventory(inventory);
+    require(report.find(gpu_inventory_notice)!=std::string::npos,"shared CLI/UI inventory notice");
+    for(auto state:{GpuInventory::State::NoGpu,GpuInventory::State::NoRuntime,GpuInventory::State::Incomplete}){
+        GpuInventory empty;empty.state=state;
+        require(format_gpu_inventory(empty).find(gpu_inventory_notice)!=std::string::npos,"inventory notice retained for unavailable/partial GPU queries");
+    }
     require(report.find("Test GPU B")!=std::string::npos&&report.find("GPU hashing: not enabled")!=std::string::npos,"message truthfulness");
     scenario=1;require(enumerate(fake_platforms,fake_devices,fake_info).state==GpuInventory::State::NoGpu,"no platform");
     scenario=2;require(enumerate(fake_platforms,fake_devices,fake_info).state==GpuInventory::State::Incomplete,"bounded platform count");

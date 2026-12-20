@@ -32,6 +32,11 @@ GpuSelfcheckResult gpu_benchmark(unsigned one_based_index);
 // Fixed, thermally guarded nonce search; no network or arbitrary input.
 GpuSelfcheckResult gpu_target_fixture(unsigned one_based_index);
 GpuSelfcheckResult gpu_mock_scan(unsigned one_based_index,unsigned job);
+// Explicit bounded node-layout scan. No network access and no CPU fallback.
+// Full flag verification in this alpha; no claim of sustained hashrate.
+inline constexpr unsigned gpu_pilot_batch_max=2048;
+GpuSelfcheckResult gpu_pilot_scan(unsigned index,const zeev::Work& work,
+    const zeev::Hash& target,std::uint32_t start,unsigned count);
 struct GpuTelemetryReport {bool matched{};std::string device,message;GpuTelemetry sample;};
 GpuTelemetryReport gpu_telemetry(unsigned index);
 using MonitorProgress=std::function<void(unsigned,double,const GpuTelemetry&)>;
@@ -43,6 +48,7 @@ namespace detail {
 GpuSelfcheckResult opencl_cpu_fixture();
 GpuSelfcheckResult opencl_cpu_target_fixture();
 GpuSelfcheckResult opencl_cpu_mock_fixture(unsigned job);
+GpuSelfcheckResult opencl_cpu_pilot_fixture(unsigned job,std::uint32_t start,unsigned count);
 GpuSelfcheckResult opencl_cpu_benchmark_fixture();
 GpuSelfcheckResult opencl_cpu_persistent_fixture(unsigned verification_workers=1);
 }
