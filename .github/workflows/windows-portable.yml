@@ -5,6 +5,7 @@ name: PrimMiner Windows x64 portable (internal dev)
     branches: [main, testnet-pilot-0.4, cpu-session-0.4.2, local-hardware-0.4.3, gpu-reference-0.4.4, gpu-benchmark-0.4.5, gpu-monitoring-0.4.6, gpu-optimization-0.4.7, gpu-parallel-verification-0.4.8, gpu-extended-diagnostics-0.4.9, cpu-thermal-0.4.10, gpu-target-search-0.4.11, gpu-mock-pool-0.4.12, gpu-testnet-pilot-0.4.13]
     paths:
       - ".github/workflows/windows-portable.yml"
+      - "src/app/hardware_page.hpp"
 permissions:
   contents: read
 jobs:

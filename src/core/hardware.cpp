@@ -144,7 +144,7 @@ std::string format_gpu_inventory(const GpuInventory& inventory){
     case GpuInventory::State::Available:break;
     }
     s<<"OpenCL GPU entries: "<<inventory.devices.size()<<"\n"
-     <<"Read-only inventory; entries are not necessarily unique physical devices. Continuous GPU mining is not implemented; bounded CLI diagnostics are separate.\n";
+     <<gpu_inventory_notice<<"\n";
     for(std::size_t i=0;i<inventory.devices.size();++i){
         const auto& d=inventory.devices[i];
         s<<"\n"<<(i+1)<<". "<<safe_text(d.name)<<"\n   Vendor: "<<safe_text(d.vendor)
