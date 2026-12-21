@@ -22,12 +22,18 @@ inline constexpr bool valid_gpu_monitor_hash_cap(unsigned cap){
     return cap==gpu_monitor_standard_hashes||cap==gpu_monitor_extended_hashes;
 }
 inline constexpr unsigned gpu_monitor_max_seconds=10;
-// A distinct opt-in 60-second offline profile, not a larger arbitrary short-test cap.
+// Explicit long offline profiles; no arbitrary large duration or cap.
 inline constexpr unsigned gpu_monitor_sustained_seconds=60;
 inline constexpr unsigned gpu_monitor_sustained_hashes=134217728;
+inline constexpr unsigned gpu_monitor_endurance_seconds=300;
+inline constexpr unsigned gpu_monitor_endurance_hashes=671088640;
+inline constexpr unsigned gpu_monitor_long_cap(unsigned seconds){
+    return seconds==gpu_monitor_sustained_seconds?gpu_monitor_sustained_hashes:
+        seconds==gpu_monitor_endurance_seconds?gpu_monitor_endurance_hashes:0;
+}
 inline constexpr bool valid_gpu_monitor_budget(unsigned seconds,unsigned cap){
     return (seconds>=1&&seconds<=gpu_monitor_max_seconds&&valid_gpu_monitor_hash_cap(cap))||
-        (seconds==gpu_monitor_sustained_seconds&&cap==gpu_monitor_sustained_hashes);
+        (gpu_monitor_long_cap(seconds)!=0&&cap==gpu_monitor_long_cap(seconds));
 }
 inline constexpr bool gpu_monitor_can_dispatch(std::chrono::steady_clock::time_point now,
     std::chrono::steady_clock::time_point deadline,unsigned completed,unsigned cap){

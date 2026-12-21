@@ -155,8 +155,8 @@ public:
   if(!active&&closeAfterWork)QTimer::singleShot(0,this,[this]{close();});
  });
  pages->addWidget(simplePage("Wallet","A public testnet payout address can be entered in Pools for an explicit pilot. PrimMiner is not a wallet and does not store or need private keys."));
- auto* settings=simplePage("Settings","PrimMiner by BlockPrim");auto* sl=qobject_cast<QVBoxLayout*>(settings->layout());sl->insertWidget(2,label("PrimMiner Community Edition  ·  Free","section"));sl->insertWidget(3,label("Copper Dark included. All mining functionality is free; no developer mining fees or subscriptions.","muted"));sl->insertWidget(4,label("Heritage Collection  ·  $4.95 USD","section"));sl->insertWidget(5,label("One purchase for the entire nostalgic interface library, available by direct download. Theme import and the storefront are planned.","muted"));pages->addWidget(settings);
- auto* footer=new QHBoxLayout;footer->addWidget(label("PrimMiner 0.4.14-alpha","muted"));footer->addStretch();footer->addWidget(label("Testnet diagnostics only   |   No wallet keys stored   |   Zero developer fees","muted"));root->addLayout(footer);
+ auto* settings=simplePage("Settings","PrimMiner by BlockPrim");auto* sl=qobject_cast<QVBoxLayout*>(settings->layout());sl->insertWidget(2,label("PrimMiner Community Edition  ·  Free","section"));sl->insertWidget(3,label("Copper Dark included.","muted"));sl->insertWidget(4,label("Heritage Collection  ·  $4.95 USD","section"));sl->insertWidget(5,label("One purchase for the entire nostalgic interface library, available by direct download. Theme import and the storefront are planned.","muted"));pages->addWidget(settings);
+ auto* footer=new QHBoxLayout;footer->addWidget(label("PrimMiner 0.4.14-alpha","muted"));footer->addStretch();footer->addWidget(label("Testnet diagnostics only   |   No wallet keys stored","muted"));root->addLayout(footer);
  connect(nav,&QTabBar::currentChanged,pages,&QStackedWidget::setCurrentIndex);
  connect(startCpu,&QPushButton::clicked,this,[this]{beginSession();});
  connect(stopCpu,&QPushButton::clicked,this,[this]{requestStop();});

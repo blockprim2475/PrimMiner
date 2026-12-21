@@ -46,7 +46,7 @@ GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned i
     unsigned hash_cap=gpu_monitor_standard_hashes);
 // Separate fixed-duration and fixed-cap profile. Every synthetic digest is still verified.
 GpuSelfcheckResult gpu_monitored_sustained_test(unsigned index,unsigned intensity,MonitorProgress progress,
-    unsigned verification_workers);
+    unsigned verification_workers,unsigned seconds=gpu_monitor_sustained_seconds);
 namespace detail {
 // Only used by the optional CPU OpenCL runtime fixture executable.
 // Reports CPU-runtime validation, never physical GPU validation.

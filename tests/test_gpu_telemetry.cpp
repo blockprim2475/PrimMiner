@@ -37,6 +37,20 @@ int main(){
     require(valid_gpu_monitor_budget(1,gpu_monitor_standard_hashes));
     require(valid_gpu_monitor_budget(10,gpu_monitor_extended_hashes));
     require(valid_gpu_monitor_budget(60,gpu_monitor_sustained_hashes));
+    require(gpu_monitor_endurance_seconds==300&&gpu_monitor_endurance_hashes==671088640);
+    require(valid_gpu_monitor_budget(300,gpu_monitor_endurance_hashes));
+    require(!valid_gpu_monitor_budget(300,gpu_monitor_sustained_hashes));
+    require(!valid_gpu_monitor_budget(60,gpu_monitor_endurance_hashes));
+    require(!valid_gpu_monitor_budget(299,gpu_monitor_endurance_hashes));
+    require(!valid_gpu_monitor_budget(301,gpu_monitor_endurance_hashes));
+    require(!valid_gpu_monitor_budget(1800,gpu_monitor_endurance_hashes));
+    require(!valid_gpu_monitor_hash_cap(gpu_monitor_endurance_hashes));
+    require(gpu_monitored_sustained_test(1,3,{},8,1800).state==GpuSelfcheckResult::State::Failed);
+    require(gpu_monitored_sustained_test(0,3,{},8,300).state==GpuSelfcheckResult::State::Failed);
+    const auto long_deadline=epoch+seconds(300);
+    require(gpu_monitor_can_dispatch(long_deadline-milliseconds(1),long_deadline,gpu_monitor_endurance_hashes-1,gpu_monitor_endurance_hashes));
+    require(!gpu_monitor_can_dispatch(long_deadline,long_deadline,0,gpu_monitor_endurance_hashes));
+    require(!gpu_monitor_can_dispatch(epoch,long_deadline,gpu_monitor_endurance_hashes,gpu_monitor_endurance_hashes));
     for(unsigned seconds:{0u,1u,10u,11u,59u,61u,300u,1800u})
         require(!valid_gpu_monitor_budget(seconds,gpu_monitor_sustained_hashes));
     for(unsigned cap:{0u,gpu_monitor_standard_hashes,gpu_monitor_extended_hashes,
@@ -62,7 +76,7 @@ int main(){
     high.observe(0.001);require(high.next(10000)==4096);
     require(high.next(127)==127&&high.next(0)==0);
     // Simulate the complete budgets without GPU access; no nonce or count overflow.
-    for(unsigned cap:{gpu_monitor_standard_hashes,gpu_monitor_extended_hashes,gpu_monitor_sustained_hashes}){
+    for(unsigned cap:{gpu_monitor_standard_hashes,gpu_monitor_extended_hashes,gpu_monitor_sustained_hashes,gpu_monitor_endurance_hashes}){
         MonitoredBatchPolicy p(3);unsigned total=0,batches=0;
         while(total<cap){const auto next=p.next(cap-total);
             require(next>0&&next<=gpu_monitor_batch_max&&next<=cap-total);

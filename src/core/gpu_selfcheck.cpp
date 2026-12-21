@@ -447,11 +447,12 @@ GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned i
     if(!valid_gpu_monitor_hash_cap(hash_cap)){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="Hash cap must be 1048576 (standard) or 4194304 (extended).";return r;}
     return run(cl_gpu,index,false,seconds,intensity,std::move(progress),false,verification_workers,hash_cap);
 }
-GpuSelfcheckResult gpu_monitored_sustained_test(unsigned index,unsigned intensity,MonitorProgress progress,unsigned verification_workers){
+GpuSelfcheckResult gpu_monitored_sustained_test(unsigned index,unsigned intensity,MonitorProgress progress,unsigned verification_workers,unsigned seconds){
+    const auto cap=gpu_monitor_long_cap(seconds);
+    if(!cap){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="Long duration must be 60 or 300 seconds.";return r;}
     if(intensity<1||intensity>3){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="Intensity must be 1..3.";return r;}
     if(!valid_verifier_workers(verification_workers)){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="CPU verification workers must be 1, 2, 4 or 8.";return r;}
-    return run(cl_gpu,index,false,gpu_monitor_sustained_seconds,intensity,std::move(progress),false,
-        verification_workers,gpu_monitor_sustained_hashes);
+    return run(cl_gpu,index,false,seconds,intensity,std::move(progress),false,verification_workers,cap);
 }
 GpuSelfcheckResult detail::opencl_cpu_fixture(){return run(cl_cpu,1,false);}
 GpuSelfcheckResult detail::opencl_cpu_target_fixture(){return run(cl_cpu,1,false,0,0,{},false,1,gpu_monitor_standard_hashes,true);}

@@ -16,6 +16,8 @@ cases = [
     (["1", "5", "3", "8", "4194304x"], "Invalid unsigned integer"),
     (["1", "10", "3", "8", "134217728"], "Hash cap must be"),
     (["1", "60", "3", "8", "134217728"], "Duration must be"),
+    (["1", "300", "3", "8", "671088640"], "Duration must be"),
+    (["1", "10", "3", "8", "671088640"], "Hash cap must be"),
     # Original call forms remain recognized.
     (["1", "0", "3"], "Duration must be"),
     (["1", "5", "3", "3"], "CPU verification workers must be"),
@@ -42,12 +44,14 @@ long_cases = [
     (["1", "3", "16", "--confirm-local-gpu"], "CPU verification workers must be"),
     (["1", "3", "-1", "--confirm-local-gpu"], "Invalid unsigned integer"),
 ]
-for args, expected in long_cases:
-    result = subprocess.run([cli, "gpu-monitored-60", *args], text=True, capture_output=True, timeout=5)
-    report = result.stdout + result.stderr
-    if result.returncode != 1 or expected not in report or "GPU sample:" in report:
-        raise AssertionError(f"{args}: {result.returncode} {report}")
-print(f"All {len(long_cases)} sustained profile argument rejection cases passed before device access.")
+for command in ("gpu-monitored-60", "gpu-monitored-300"):
+    for args, expected in long_cases:
+        expected = expected.replace("gpu-monitored-60", command)
+        result = subprocess.run([cli, command, *args], text=True, capture_output=True, timeout=5)
+        report = result.stdout + result.stderr
+        if result.returncode != 1 or expected not in report or "GPU sample:" in report:
+            raise AssertionError(f"{command} {args}: {result.returncode} {report}")
+    print(f"{command}: all {len(long_cases)} long profile rejection cases passed before device access.")
 
 for value in ["0", "65", "-1", "1x", "4294967296"]:
     r = subprocess.run([cli,"gpu-target-fixture",value],text=True,capture_output=True,timeout=5)
