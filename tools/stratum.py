@@ -52,9 +52,76 @@ def compact_target(bits):
 
 def share_target(difficulty, multiplier):
     # Strict threshold: does not rely on server's 1% tolerance or prior difficulty.
-    if type(difficulty) not in (int, float) or type(multiplier) not in (int, float) or not math.isfinite(difficulty) or not math.isfinite(multiplier) or difficulty <= 0 or multiplier <= 0:
+    try:
+        valid = (type(difficulty) in (int, float) and type(multiplier) in (int, float)
+                 and math.isfinite(difficulty) and math.isfinite(multiplier)
+                 and difficulty > 0 and multiplier > 0)
+    except OverflowError:
+        valid = False
+    if not valid:
         raise ValueError('invalid difficulty or multiplier')
     return min(MAX256, int(DIFF1 * Fraction(str(multiplier)) / Fraction(str(difficulty))))
+
+
+def strict_json(line):
+    """Reject ambiguous duplicate object members and non-JSON constants."""
+    # Bound parser nesting before parsing, independently of Python's recursion
+    # settings. Brackets in strings (including escaped quotes) do not count.
+    if isinstance(line, bytes):
+        line = line.decode('utf-8')
+    depth = 0
+    in_string = escaped = False
+    for char in line:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in '[{':
+            depth += 1
+            if depth > 32:
+                raise ValueError('excessive JSON nesting')
+        elif char in ']}':
+            depth -= 1
+            if depth < 0:
+                raise ValueError('invalid JSON nesting')
+
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('duplicate JSON member')
+            result[key] = value
+        return result
+
+    def invalid_constant(_value):
+        raise ValueError('nonfinite JSON constant')
+
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError('nonfinite JSON number')
+        return number
+
+    try:
+        return json.loads(line, object_pairs_hook=unique_pairs,
+                          parse_constant=invalid_constant, parse_float=finite_float)
+    except RecursionError as exc:
+        raise ValueError('excessive JSON nesting') from exc
+
+
+def native_scan_json(output, max_length=4096):
+    """Apply the same strict parser to a bounded local native scan reply."""
+    if len(output) > max_length:
+        raise ValueError('oversized native scan response')
+    result = strict_json(output)
+    if not isinstance(result, dict):
+        raise ValueError('invalid native scan response')
+    return result
 
 
 def run_core(args, **kwargs):
@@ -155,7 +222,7 @@ class Session:
         if pos + 1 > MAX_LINE:
             raise ValueError('oversized message')
         line = bytes(self.buffer[:pos+1]); del self.buffer[:pos+1]
-        msg = json.loads(line)
+        msg = strict_json(line)
         if not isinstance(msg, dict):
             raise ValueError('invalid message')
         return msg
@@ -209,7 +276,7 @@ class Session:
         raise ValueError('too many notifications')
 
     def subscribe(self):
-        result = self.call('mining.subscribe',['PrimMiner/0.4.13-alpha'])
+        result = self.call('mining.subscribe',['PrimMiner/0.4.14-alpha'])
         if not isinstance(result,list) or len(result)!=3 or type(result[2]) is not int or result[2]!=4:
             raise ValueError('unsupported subscription result')
         self.extra1 = hx(result[1],4)
@@ -237,8 +304,8 @@ class Session:
             raise ValueError('bounded scan only')
         # C++ reference engine runs a single bounded batch; no GPU or persistent miner.
         raw = job.node_header(self.extra1, extra2, 0)
-        answer = run_core([core,'scan-node',raw.hex(),target.to_bytes(32,'big').hex(),str(limit)],capture_output=True,text=True,check=True,timeout=15)
-        output = json.loads(answer.stdout)
+        answer = run_core([core,'scan-node',raw.hex(),target.to_bytes(32,'big').hex(),str(limit)],capture_output=True,encoding='utf-8',errors='strict',check=True,timeout=15)
+        output = native_scan_json(answer.stdout)
         if output['nonce'] is None:
             return {'accepted':False,'attempted':output['attempted'],'reason':'no candidate'}
         n = output['nonce']
@@ -256,19 +323,24 @@ class Session:
             raise ValueError('not authorized')
         if type(limit) is not int or not 1 <= limit <= 1000000 or type(batch) is not int or not 1 <= batch <= 50000 or len(extra2) != 4:
             raise ValueError('invalid bounded scan parameters')
-        self.wait_job()
+        share_target(1, multiplier)
+        started = time.monotonic()
+        deadline = started + 45
+        self.wait_job(deadline)
         attempted = discarded = 0
         # Remember next nonce for each job template even when difficulty changes.
         offsets = {}
-        deadline = time.monotonic() + 45
-        started = time.monotonic()
         def report(reason, **more):
             elapsed = max(time.monotonic() - started, 1e-9)
-            return dict(accepted=False, submitted=False, attempted=attempted,
+            return dict(accepted=None, submitted=False, acknowledgement='not submitted',
+                        automatic_retries=0, attempted=attempted,
                         discarded_batches=discarded, elapsed_seconds=round(elapsed, 3),
                         effective_hashes_per_second=round(attempted/elapsed, 1), reason=reason, **more)
         while attempted < limit and time.monotonic() < deadline:
-            self.drain_notifications()
+            self.drain_notifications(deadline)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             job, diff, revision = self.job, self.difficulty, self.revision
             start = offsets.get(job, 0)
             count = min(batch, limit-attempted, (1 << 32)-start)
@@ -276,13 +348,22 @@ class Session:
                 return report('nonce space exhausted')
             target = share_target(diff, multiplier)
             raw = job.node_header(self.extra1, extra2, 0)
-            answer = run_core([core, 'scan-node', raw.hex(), target.to_bytes(32,'big').hex(), str(count), str(start)],capture_output=True,text=True,check=True,timeout=15)
-            output = json.loads(answer.stdout)
+            try:
+                answer = run_core([core, 'scan-node', raw.hex(), target.to_bytes(32,'big').hex(), str(count), str(start)],
+                                  capture_output=True,encoding='utf-8',errors='strict',check=True,timeout=min(15, remaining))
+            except subprocess.TimeoutExpired:
+                # A killed/incomplete batch contributes no verified progress.
+                return report('native scan timed out; no share submitted')
+            output = native_scan_json(answer.stdout)
+            if 'nonce' not in output:
+                raise ValueError('invalid core scan response')
             n, tried = output.get('nonce'), output.get('attempted')
             if type(tried) is not int or not 1 <= tried <= count or (n is None and tried != count) or (n is not None and (type(n) is not int or n != start+tried-1)):
                 raise ValueError('invalid core scan response')
             attempted += tried; offsets[job] = start+tried
-            self.drain_notifications()
+            if time.monotonic() >= deadline:
+                return report('deadline reached before submission')
+            self.drain_notifications(deadline)
             if self.revision != revision:
                 discarded += 1
                 continue
@@ -291,20 +372,28 @@ class Session:
             digest = share_digest(job.prepared(self.extra1, extra2, n))
             if digest.hex() != output.get('digest') or int.from_bytes(digest,'big') > target:
                 raise ValueError('C++/Python verification mismatch')
-            self.drain_notifications()
+            self.drain_notifications(deadline)
             if self.revision != revision:
                 discarded += 1
                 continue
+            if time.monotonic() >= deadline:
+                return report('deadline reached before submission')
             result = report('pool response', nonce=f'{n:08x}', digest=digest.hex(), job_id=job.job_id)
             result['submitted'] = True
             try:
-                result['accepted'] = self.call('mining.submit',job.submission(worker,extra2,n)) is True
-            except (OSError, ValueError) as exc:
+                response = self.call('mining.submit',job.submission(worker,extra2,n),deadline=deadline)
+            except (OSError, ValueError):
                 # Server could have received the share before the reply was lost.
-                result['accepted'] = None
-                result['reason'] = 'submission not confirmed: ' + str(exc)
+                result['acknowledgement'] = 'unknown'
+                result['reason'] = 'submission not confirmed; do not retry'
                 return result
-            result['reason'] = 'pool accepted share' if result['accepted'] else 'pool did not accept share'
+            if type(response) is not bool:
+                result['acknowledgement'] = 'unknown'
+                result['reason'] = 'invalid acknowledgement; do not retry'
+                return result
+            result['accepted'] = response
+            result['acknowledgement'] = 'accepted' if response else 'rejected'
+            result['reason'] = 'pool accepted share' if response else 'pool rejected share'
             return result
         return report('bounded scan ended without a candidate')
 

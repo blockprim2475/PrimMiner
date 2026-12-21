@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $Source = Split-Path -Parent $PSScriptRoot
 $Build = Join-Path $Source 'build-windows-x64'
 $Dist = Join-Path $Source 'dist'
-$Bundle = Join-Path $Dist 'PrimMiner-0.4.13-alpha-Windows-x64-Portable'
+$Bundle = Join-Path $Dist 'PrimMiner-0.4.14-alpha-Windows-x64-Portable'
 $Archive = "$Bundle.zip"
 
 function Invoke-Checked {
@@ -182,6 +182,7 @@ Copy-Item -LiteralPath (Join-Path $Source 'docs\PORTABLE_README.txt') -Destinati
   'Mock-pool CPU surrogate verified stale-job discard, accepted/rejected/unknown acknowledgements, no retries; packaged mock helper rejected invalid index and external endpoint/payout options. No physical GPU mock execution in CI.',
   'Variable-job pilot CPU surrogate passed bounded range, stale job/difficulty and acknowledgement fixtures; packaged helper rejects invalid options. Physical GPU validation pending.',
   'Packaged protocol helper subscribed and submitted one independently checked fixture share on localhost.',
+  'CPU pilot regression tests cover strict boolean acknowledgement, unknown response, no retry, timeout/overdue scans, duplicate JSON members and nesting limits; no real pool used.',
   'All four published connection presets and a custom CPU preset verified offline; network actions inactive at startup.',
   'Packaged diagnostic helper --help launched offline; mock-pool authorization used empty password.',
   'No public testnet connection or Windows desktop visual inspection was performed.',
