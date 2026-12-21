@@ -50,6 +50,9 @@ int main(){
           p.monitored_hash_cap==primminer::gpu_monitor_standard_hashes&&
           p.monitored_verification_workers==std::min(requested,std::max(1u,std::thread::hardware_concurrency()))&&
           p.monitored_dispatch_read_seconds>0&&p.monitored_cpu_verify_seconds>0&&
+          p.monitored_enqueue_seconds>=0&&p.monitored_blocking_read_seconds>=0&&
+          std::abs(p.monitored_enqueue_seconds+p.monitored_blocking_read_seconds-p.monitored_dispatch_read_seconds)<0.000001&&
+          p.monitored_telemetry_samples==0&&
           p.monitored_seconds>=p.monitored_dispatch_read_seconds+p.monitored_cpu_verify_seconds))return 1;
     }
     return 0;
