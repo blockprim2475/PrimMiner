@@ -72,7 +72,8 @@ class HardwarePage final : public QWidget {
     QLabel* live;
     GpuSampleChart* chart;
     qsizetype sampleOffset=0;
-    enum class Mode{Inventory,Benchmark,Telemetry,Monitored,TargetSearch};
+    enum class Mode{Inventory,Benchmark,Telemetry,Monitored,TargetSearch,Refresh};
+    int refreshIndex=-1;
     Mode mode=Mode::Inventory;
     QComboBox* gpuEntry;
     QPlainTextEdit* report;
@@ -192,13 +193,16 @@ class HardwarePage final : public QWidget {
     void updateControls(){
         const bool idle=!checking&&!otherActive&&QFileInfo::exists(cliPath());
         discover->setEnabled(idle);
+        const bool selected=idle&&gpuEntry->currentIndex()>=0;
         gpuEntry->setEnabled(idle&&gpuEntry->count()>0);
-        gpuTest->setEnabled(idle&&gpuEntry->count()>0);
-        telemetry->setEnabled(idle&&gpuEntry->count()>0);
-        monitored->setEnabled(idle&&gpuEntry->count()>0);
-        targetSearch->setEnabled(idle&&gpuEntry->count()>0);
+        gpuTest->setEnabled(selected);
+        telemetry->setEnabled(selected);
+        monitored->setEnabled(selected);
+        targetSearch->setEnabled(selected);
+        monitored->setToolTip(!idle?"Wait for the current operation to finish.":!selected?
+            "Discover local GPUs and select an entry first.":"Run an explicit bounded offline diagnostic with the current settings.");
         duration->setEnabled(idle);intensity->setEnabled(idle);verificationWorkers->setEnabled(idle);diagnosticBudget->setEnabled(idle);
-        cancel->setEnabled(benchmarking&&!cancelled&&!timedOut);
+        cancel->setEnabled(benchmarking&&mode!=Mode::Refresh&&!cancelled&&!timedOut);
     }
     void drain(){
         constexpr qsizetype cap=256*1024;
@@ -220,13 +224,42 @@ class HardwarePage final : public QWidget {
         }
         query->readAllStandardError();
     }
-    void done(bool clean){
-        if(!checking)return;
+    void populateEntries(const QStringList& names,int index){
+        const QSignalBlocker blocker(gpuEntry);
+        gpuEntry->clear();
+        for(int i=0;i<names.size();++i)gpuEntry->addItem(QString("%1. %2").arg(i+1).arg(names[i]),i+1);
+        gpuEntry->setCurrentIndex(index);
+    }
+    QStringList monitoredArguments(int index)const{
+        return {"gpu-monitored-test",QString::number(index),QString::number(duration->value()),
+            QString::number(intensity->currentData().toInt()),QString::number(verificationWorkers->currentData().toInt()),
+            QString::number(diagnosticBudget->currentData().toUInt())};
+    }
+    // Return true only to schedule a read-only refresh after a successful monitored test.
+    // Keep the work guard held until that refresh finishes; no GPU work is auto-started.
+    bool done(bool clean){
+        if(!checking)return false;
         timeout.stop();
         const bool wasBenchmark=benchmarking;
         const bool baseOk=clean&&!failed&&!overflow&&!cancelled&&!timedOut;
         bool ok=false;
-        if(mode==Mode::Telemetry){
+        if(mode==Mode::Refresh){
+            const auto fresh=baseOk&&output.contains(primminer::gpu_inventory_notice)?QString::fromUtf8(output):QString();
+            const auto names=completeEntries(fresh);
+            // The inventory is ordinal-based, not a physical identity certificate. Restore the
+            // previous ordinal only for an unchanged complete listing and a unique name.
+            const bool restore=fresh==inventoryText&&refreshIndex>=0&&refreshIndex<names.size()&&
+                names.count(names[refreshIndex])==1;
+            inventoryText=fresh;
+            populateEntries(names,restore?refreshIndex:-1);
+            refreshIndex=-1;
+            status->setText(restore?"Monitored diagnostic completed. GPU inventory refreshed; ready for another test.":
+                names.isEmpty()?"Monitored diagnostic completed. GPU refresh unavailable; discover local GPUs before retrying.":
+                "Monitored diagnostic completed. GPU selection needs confirmation; select an entry before another test.");
+            // Preserve the completed summary and charts, even if refresh fails.
+            if(!restore&&!names.isEmpty())report->appendPlainText("\nRefreshed GPU inventory:\n"+fresh);
+            ok=restore;
+        }else if(mode==Mode::Telemetry){
             ok=baseOk&&output.contains("Exact OpenCL-to-NVML device identity matched.");
             status->setText(ok?"Read-only telemetry sampled. Values can change; the monitored test checks again before dispatch.":
                 "Exact GPU telemetry unavailable. Monitored test cannot run without a valid temperature.");
@@ -237,7 +270,7 @@ class HardwarePage final : public QWidget {
                 output.contains("Largest batch:")&&output.contains("CPU verification rate:")&&
                 output.contains("Effective CPU verification workers:")&&output.contains("Diagnostic hash cap:")&&
                 output.contains("Bounded offline sample only");
-            status->setText(ok?"Monitored diagnostic completed. Rediscover before another test.":
+            status->setText(ok?"Monitored diagnostic completed. Refreshing local GPU inventory…":
                 cancelled?"Monitored test cancelled. No result accepted.":timedOut?"Monitored test timed out. No result accepted.":
                 "Monitored test blocked or stopped. No successful result accepted.");
             if(!ok)live->setText("No completed monitored result.");
@@ -246,6 +279,15 @@ class HardwarePage final : public QWidget {
             if(ok&&summaryStart>=0){
                 report->setPlainText(QString::fromUtf8(output.mid(summaryStart))+"\n"+inventoryText+"\n\n"+QString::fromUtf8(output.left(summaryStart)));
             }else report->setPlainText(inventoryText+"\n\n"+QString::fromUtf8(output));
+            if(ok){
+                refreshIndex=gpuEntry->currentIndex();
+                populateEntries({},-1);
+                mode=Mode::Refresh;
+                // Reset process result state, not the diagnostic report, chart or controls.
+                failed=false;overflow=false;cancelled=false;timedOut=false;output.clear();
+                updateControls();
+                return true;
+            }
             gpuEntry->clear();
         }else if(mode==Mode::TargetSearch){
             ok=baseOk&&output.contains("Offline target search passed; every expected candidate matched and was CPU-verified.")&&
@@ -272,8 +314,8 @@ class HardwarePage final : public QWidget {
             ok=baseOk&&output.contains("OpenCL GPU entries:")&&output.contains(primminer::gpu_inventory_notice);
             inventoryText=ok?QString::fromUtf8(output):QString();
             if(ok)inventoryText.replace("\r\n","\n");
-            gpuEntry->clear();const auto names=completeEntries(inventoryText);
-            for(int i=0;i<names.size();++i)gpuEntry->addItem(QString("%1. %2").arg(i+1).arg(names[i]),i+1);
+            const auto names=completeEntries(inventoryText);
+            populateEntries(names,names.isEmpty()?-1:0);
             status->setText(ok?(names.isEmpty()?"Local GPU query completed. No complete GPU entries available for testing.":
                 "Local GPU query completed. Select an entry for sensors or an explicit offline diagnostic."):
                 "GPU query unavailable, failed or timed out. CPU operation is unaffected.");
@@ -282,6 +324,15 @@ class HardwarePage final : public QWidget {
         benchmarking=false;checking=false;updateControls();
         if(wasBenchmark&&workChanged)workChanged();
         if(smokeDone){auto callback=std::move(smokeDone);callback(ok);}
+        return false;
+    }
+    void refreshInventory(){
+        if(!checking||mode!=Mode::Refresh||query->state()!=QProcess::NotRunning)return;
+        if(cancelled||!QFileInfo::exists(cliPath())){done(false);return;}
+        query->setProgram(cliPath());
+        query->setArguments({"gpu-inventory"});
+        query->setWorkingDirectory(QCoreApplication::applicationDirPath());
+        timeout.start(10000);query->start();
     }
     void begin(Mode requested){
         const bool benchmark=requested==Mode::Benchmark||requested==Mode::Monitored||requested==Mode::TargetSearch;
@@ -307,12 +358,83 @@ class HardwarePage final : public QWidget {
         updateControls();
         if(benchmark&&workChanged)workChanged();
         query->setProgram(cliPath());
-        if(requested==Mode::Monitored)query->setArguments({"gpu-monitored-test",QString::number(index),QString::number(duration->value()),QString::number(intensity->currentData().toInt()),QString::number(verificationWorkers->currentData().toInt()),QString::number(diagnosticBudget->currentData().toUInt())});
+        if(requested==Mode::Monitored)query->setArguments(monitoredArguments(index));
         else if(requested==Mode::TargetSearch)query->setArguments({"gpu-target-fixture",QString::number(index)});
         else if(requested==Mode::Telemetry)query->setArguments({"gpu-telemetry",QString::number(index)});
         else query->setArguments(benchmark?QStringList{"gpu-benchmark",QString::number(index)}:QStringList{"gpu-inventory"});
         query->setWorkingDirectory(QCoreApplication::applicationDirPath());
         timeout.start((requested==Mode::Monitored||requested==Mode::TargetSearch)?45000:benchmark?30000:10000);query->start();
+    }
+    bool repeatMonitoredSmoke(){
+        // Synthetic completions through the real UI state transitions. No kernel, sensor,
+        // pool, or process launch. The existing smoke check below still exercises the CLI.
+        const auto fixture=[](const QStringList& names){
+            QString listing=QString("OpenCL GPU entries: %1\n").arg(names.size())+
+                QString::fromLatin1(primminer::gpu_inventory_notice)+"\n";
+            for(int i=0;i<names.size();++i)listing+=QString("%1. %2\n").arg(i+1).arg(names[i]);
+            return listing;
+        };
+        const auto original=fixture({"Fixture A"});
+        const QByteArray summary="Monitored offline GPU test: Fixture A\n"
+            "Monitored offline test completed; all digests matched CPU reference.\n"
+            "Verified digests: 68\nVerified monitored rate: 100 H/s\nLargest batch: 128\n"
+            "CPU verification rate: 100 H/s\nEffective CPU verification workers: 4\n"
+            "Diagnostic hash cap: 1048576\nBounded offline sample only\n";
+        auto select=[&](const QString& listing){
+            inventoryText=listing;populateEntries(completeEntries(listing),0);updateControls();
+        };
+        auto finishTest=[&](bool clean){
+            mode=Mode::Monitored;checking=true;benchmarking=true;
+            failed=false;overflow=false;cancelled=false;timedOut=false;
+            output=summary;live->setText("GPU sample: fixture");updateControls();
+            return done(clean);
+        };
+        auto finishRefresh=[&](const QString& listing,bool clean){
+            output=listing.toUtf8();return done(clean);
+        };
+        select(original);
+        for(int run=0;run<20;++run){
+            const int workers=run%2?8:4;
+            const unsigned budget=run%2?primminer::gpu_monitor_extended_hashes:primminer::gpu_monitor_standard_hashes;
+            verificationWorkers->setCurrentIndex(verificationWorkers->findData(workers));
+            diagnosticBudget->setCurrentIndex(diagnosticBudget->findData(budget));
+            duration->setValue(run%2?10:5);intensity->setCurrentIndex(2);
+            const QStringList expected{"gpu-monitored-test","1",QString::number(duration->value()),"3",
+                QString::number(workers),QString::number(budget)};
+            if(!monitored->isEnabled()||monitoredArguments(gpuEntry->currentData().toInt())!=expected||
+               !finishTest(true)||!checking||!benchmarking||mode!=Mode::Refresh||
+               monitored->isEnabled()||cancel->isEnabled()||diagnosticBudget->isEnabled())return false;
+            const auto prior=report->toPlainText();
+            if(finishRefresh(original,true)||checking||benchmarking||!monitored->isEnabled()||
+               !diagnosticBudget->isEnabled()||gpuEntry->currentData().toInt()!=1||
+               report->toPlainText()!=prior||live->text()!="GPU sample: fixture"||
+               monitoredArguments(gpuEntry->currentData().toInt())!=expected)return false;
+        }
+        // A changed or ambiguous listing cannot silently select an ordinal.
+        if(!finishTest(true)||finishRefresh(fixture({"Fixture B"}),true)||
+           gpuEntry->currentIndex()!=-1||monitored->isEnabled()||!gpuEntry->isEnabled())return false;
+        gpuEntry->setCurrentIndex(0);
+        if(!monitored->isEnabled())return false;
+        const auto duplicate=fixture({"Fixture A","Fixture A"});
+        select(duplicate);
+        if(!finishTest(true)||finishRefresh(duplicate,true)||gpuEntry->currentIndex()!=-1||
+           monitored->isEnabled())return false;
+        select(original);
+        if(!finishTest(true)||finishRefresh("OpenCL query incomplete\n"+original,true)||
+           monitored->isEnabled()||!discover->isEnabled())return false;
+        select(original);
+        if(!finishTest(true)||finishRefresh(original,false)||monitored->isEnabled()||checking||benchmarking)return false;
+        select(original);
+        if(!finishTest(true))return false;
+        cancelBenchmark(); // close requested while refresh is still queued
+        if(checking||benchmarking||monitored->isEnabled()||!discover->isEnabled())return false;
+        select(original);
+        if(finishTest(false)||checking||benchmarking||monitored->isEnabled())return false;
+        // Leave the initial, empty UI ready for the real inventory smoke check.
+        inventoryText.clear();populateEntries({},-1);report->clear();live->clear();
+        duration->setValue(5);intensity->setCurrentIndex(0);verificationWorkers->setCurrentIndex(0);
+        diagnosticBudget->setCurrentIndex(0);mode=Mode::Inventory;updateControls();
+        return discover->isEnabled()&&!monitored->isEnabled()&&query->state()==QProcess::NotRunning;
     }
 public:
     explicit HardwarePage(QWidget* parent=nullptr):QWidget(parent){
@@ -388,6 +510,7 @@ public:
         });
         query=new QProcess(this);timeout.setSingleShot(true);updateControls();
         if(!discover->isEnabled())status->setText("Local inspection helper not packaged for this platform.");
+        connect(gpuEntry,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int){updateControls();});
         connect(discover,&QPushButton::clicked,this,[this]{begin(Mode::Inventory);});
         connect(gpuTest,&QPushButton::clicked,this,[this]{begin(Mode::Benchmark);});
         connect(telemetry,&QPushButton::clicked,this,[this]{begin(Mode::Telemetry);});
@@ -398,7 +521,9 @@ public:
         connect(query,&QProcess::readyReadStandardOutput,this,[this]{drain();});
         connect(query,&QProcess::readyReadStandardError,this,[this]{query->readAllStandardError();});
         connect(query,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus s){
-            drain();output.replace("\r\n","\n");done(code==0&&s==QProcess::NormalExit);
+            drain();output.replace("\r\n","\n");
+            if(done(code==0&&s==QProcess::NormalExit))
+                QTimer::singleShot(0,this,[this]{refreshInventory();});
         });
         connect(query,&QProcess::errorOccurred,this,[this](QProcess::ProcessError e){
             if(e==QProcess::FailedToStart){failed=true;done(false);}
@@ -415,7 +540,10 @@ public:
     void configureWorkGuards(std::function<bool()> can,std::function<void()> changed){canWork=std::move(can);workChanged=std::move(changed);}
     void cancelBenchmark(){
         if(!benchmarking||cancelled||timedOut)return;
-        cancelled=true;query->kill();updateControls();
+        cancelled=true;
+        // A window-close request may arrive before the queued inventory refresh starts.
+        if(mode==Mode::Refresh&&query->state()==QProcess::NotRunning){done(false);return;}
+        query->kill();updateControls();
     }
     void setCpuLoad(std::optional<double> percent){
         cpuStatus->setText(percent?QString("Host CPU load: %1%").arg(*percent,0,'f',1):QString("Host CPU load: unavailable / sampling"));
@@ -436,6 +564,7 @@ public:
            diagnosticBudget->findData(primminer::gpu_monitor_extended_hashes)<0||cancel->isEnabled()||!report->toPlainText().isEmpty()){
             finished(false);return;
         }
+        if(!repeatMonitoredSmoke()){finished(false);return;}
         smokeDone=std::move(finished);discover->click();
     }
 };
