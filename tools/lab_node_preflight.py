@@ -151,10 +151,16 @@ def rpc_call(config, method):
             "Authorization": "Basic " + auth, "Content-Type": "application/json",
             "Connection": "close",
         })
+        # HTTPConnection may detach a connection-close socket when returning
+        # the response. Explicitly close the response even when rejecting an
+        # HTTP error without reading its body; conn.close() alone is not enough.
         response = conn.getresponse()
-        if response.status != 200:
-            raise PreflightError(f"local RPC {method} returned HTTP {response.status}")
-        raw = response.read(MAX_RPC_BYTES + 1)
+        try:
+            if response.status != 200:
+                raise PreflightError(f"local RPC {method} returned HTTP {response.status}")
+            raw = response.read(MAX_RPC_BYTES + 1)
+        finally:
+            response.close()
         if len(raw) > MAX_RPC_BYTES:
             raise PreflightError("oversized RPC response")
         result = parse_rpc_json(raw)

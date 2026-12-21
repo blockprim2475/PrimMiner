@@ -6,11 +6,12 @@ import io
 import json
 import os
 from pathlib import Path
+import socketserver
 import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import lab_node_preflight as preflight
@@ -20,6 +21,21 @@ GENESIS = "01" * 32
 TIP = "ab" * 32
 USER = "local-fixture-user"
 PASSWORD = "fixture-secret-not-a-real-password"
+
+
+class NumericLoopbackHTTPServer(HTTPServer):
+    def server_bind(self):
+        # HTTPServer.server_bind calls socket.getfqdn even for a numeric
+        # loopback address. Avoid dependence on the runner's DNS resolver.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+    def get_request(self):
+        conn, address = super().get_request()
+        # The fixture must not leave a request handler blocking forever on
+        # read/write when exercising truncated or oversized RPC responses.
+        conn.settimeout(2)
+        return conn, address
 
 
 def results(blocks=100, headers=100, ibd=False, peers=1):
@@ -80,7 +96,7 @@ def fixture(values=None, bad=None):
             except Exception as exc:
                 errors.append(exc)
 
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+    with NumericLoopbackHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
         try:
@@ -95,6 +111,27 @@ def fixture(values=None, bad=None):
 
 
 class PreflightTests(unittest.TestCase):
+    def test_fixture_does_not_use_reverse_dns(self):
+        with patch("socket.getfqdn", side_effect=AssertionError("unexpected reverse DNS")):
+            with fixture() as (port, _):
+                self.assertTrue(preflight.collect(preflight.LabConfig(port, USER, PASSWORD))["sync_gate_passed"])
+
+    def test_http_response_is_closed_even_on_rejection(self):
+        for status, body in ((401, b"unread error body"), (200, b"not json"),
+                             (200, b" " * (preflight.MAX_RPC_BYTES + 1))):
+            with self.subTest(status=status, body_size=len(body)), patch(
+                "lab_node_preflight.http.client.HTTPConnection"
+            ) as connect:
+                response = Mock(status=status)
+                response.read.return_value = body
+                connect.return_value.getresponse.return_value = response
+                with self.assertRaises(preflight.PreflightError):
+                    preflight.rpc_call(preflight.LabConfig(31350, USER, PASSWORD), "getinfo")
+                response.close.assert_called_once_with()
+                connect.return_value.close.assert_called_once_with()
+                if status != 200:
+                    response.read.assert_not_called()
+
     def test_synced_and_secret_free(self):
         with fixture() as (port, methods):
             conf = preflight.LabConfig(port, USER, PASSWORD)
