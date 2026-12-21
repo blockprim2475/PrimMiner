@@ -4,6 +4,7 @@ The socketpair fixture exercises the very same session code without a pool.
 """
 import json
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -67,49 +68,71 @@ def run_bounded(session,worker,scanner,multiplier=1,limit=HASH_CAP,batch=BATCH_M
     share_target(1,multiplier)
     started=time.monotonic()
     deadline=started+SESSION_SECONDS
-    session.wait_job(deadline)
     attempted=discarded=batches=0
     offsets={}
+    submission_started=False
+    more={}
     def report(reason,ack="not submitted",**more):
         return dict(backend=backend,attempted=attempted,batches=batches,
                     discarded_batches=discarded,submitted=ack!="not submitted",
                     accepted=True if ack=="accepted" else False if ack=="rejected" else None,
                     acknowledgement=ack,automatic_retries=0,elapsed_seconds=round(time.monotonic()-started,3),
                     reason=reason,**more)
-    while attempted<limit and batches<BATCH_CAP and time.monotonic()<deadline:
-        session.drain_notifications(deadline)
-        remaining=deadline-time.monotonic()
-        if remaining<=0:break
-        job,diff,revision=session.job,session.difficulty,session.revision
-        start=offsets.get(job,0)
-        count=min(batch,limit-attempted,(1<<32)-start)
-        if count<=0:return report("nonce space exhausted")
-        target=share_target(diff,multiplier)
-        raw=job.node_header(session.extra1,extra2,0)
-        reply=scanner(raw,target,start,count,min(NATIVE_SECONDS,remaining))
-        candidate=verify_scan(reply,backend,job,session.extra1,extra2,target,start,count)
-        attempted+=count;batches+=1;offsets[job]=start+count
-        session.drain_notifications(deadline)
-        if session.revision!=revision:
-            discarded+=1;continue
-        if candidate is None:continue
-        # Re-check before submission, including queued difficulty changes.
-        n,digest=candidate
-        session.drain_notifications(deadline)
-        if session.revision!=revision:
-            discarded+=1;continue
-        if time.monotonic()>=deadline:return report("deadline reached before submission")
-        # The pool remains authoritative when a notification races the send.
-        more=dict(nonce=f"{n:08x}",digest=digest)
-        try:
-            result=session.call("mining.submit",job.submission(worker,extra2,n),deadline=deadline)
-        except (OSError,ValueError):
-            return report("submission not confirmed; do not retry",ack="unknown",**more)
-        if type(result) is not bool:
-            return report("invalid acknowledgement; do not retry",ack="unknown",**more)
-        return report("pool accepted share" if result else "pool rejected share",
-                      ack="accepted" if result else "rejected",**more)
-    return report("bounded budget or deadline reached without a candidate")
+    try:
+        session.wait_job(deadline)
+        while attempted<limit and batches<BATCH_CAP and time.monotonic()<deadline:
+            session.drain_notifications(deadline)
+            remaining=deadline-time.monotonic()
+            if remaining<=0:break
+            job,diff,revision=session.job,session.difficulty,session.revision
+            start=offsets.get(job,0)
+            count=min(batch,limit-attempted,(1<<32)-start)
+            if count<=0:return report("nonce space exhausted")
+            target=share_target(diff,multiplier)
+            raw=job.node_header(session.extra1,extra2,0)
+            try:
+                reply=scanner(raw,target,start,count,min(NATIVE_SECONDS,remaining))
+            except subprocess.TimeoutExpired:
+                # An incomplete native scan has no verified progress.
+                return report("native scan timed out; no share submitted")
+            candidate=verify_scan(reply,backend,job,session.extra1,extra2,target,start,count)
+            attempted+=count;batches+=1;offsets[job]=start+count
+            # A batch completed after the deadline can be counted only after
+            # verification, but must not enter another wait or submit.
+            if time.monotonic()>=deadline:return report("deadline reached before submission")
+            session.drain_notifications(deadline)
+            if session.revision!=revision:
+                discarded+=1;continue
+            if candidate is None:continue
+            # Re-check before submission, including queued difficulty changes.
+            n,digest=candidate
+            session.drain_notifications(deadline)
+            if session.revision!=revision:
+                discarded+=1;continue
+            if time.monotonic()>=deadline:return report("deadline reached before submission")
+            # From this point a send could have occurred, even if the call
+            # raises before the response. Treat interruptions conservatively.
+            more=dict(nonce=f"{n:08x}",digest=digest)
+            submission_started=True
+            try:
+                result=session.call("mining.submit",job.submission(worker,extra2,n),deadline=deadline)
+            except (OSError,ValueError):
+                return report("submission not confirmed; do not retry",ack="unknown",**more)
+            if type(result) is not bool:
+                return report("invalid acknowledgement; do not retry",ack="unknown",**more)
+            return report("pool accepted share" if result else "pool rejected share",
+                          ack="accepted" if result else "rejected",**more)
+        return report("bounded budget or deadline reached without a candidate")
+    except KeyboardInterrupt:
+        if submission_started:
+            return report("submission interrupted; outcome unknown; do not retry",ack="unknown",**more)
+        return report("cancelled before submission; no share submitted")
+    except TimeoutError:
+        # Timeout before calling mining.submit (initial job or notification
+        # wait). Inside the call, OSError is already classified as unknown.
+        if submission_started:
+            return report("submission timed out; outcome unknown; do not retry",ack="unknown",**more)
+        return report("pool wait timed out; no share submitted")
 
 
 def private_exchange(scanner,backend,replace,reply):
