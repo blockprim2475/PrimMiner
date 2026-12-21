@@ -46,6 +46,10 @@ python tools/testnet_pilot.py pilot --host testpool.zeevcoin.com --port 13037 --
 
 Use `--transport tcp` only for a confirmed plaintext testnet listener. TLS performs standard certificate and hostname verification; no insecure override. `--worker` accepts testnet Base58Check (double SHA3-256 checksum, versions 66/127) or lowercase `zv1` witness-v0 Bech32 with optional worker suffix; this is only a checksum/format check, not proof of wallet ownership. The witness prefix is shared with mainnet. The pool source currently reports authorization independently of its address-validation result; verify the deployed version and your address with the operator. Verify the address in the testnet wallet first. `--multiplier 1` is the inspected source default; deployed configuration could differ. Maximum 1,000,000 hashes per pilot, at most one submitted share; a successful response is recorded, but a missing/ambiguous response is not retried. At ordinary pool difficulties, this small CPU workload may find no candidate at all. This tool is not a continuous miner and has no thermal control. See `docs/TESTNET_READINESS_0.3.0.md` for protocol behavior, assumptions, test evidence and remaining gates.
 
+### Private test lab — local node synchronization check
+
+Before attempting MiningCore integration, use the source-only [local node preflight](docs/LAB_NODE_PREFLIGHT.md) from the Ubuntu machine running the node. It reads only the explicitly configured IPv4 loopback RPC endpoint, checks sync state and returns no credentials. A sync pass is not authorization to mine. No wallet, pool or payout is accessed.
+
 ## 3. Windows portable build
 
 See `docs/WINDOWS_PORTABLE.md` for the native Windows build, package and validation workflow. A successful Windows CI run creates the portable ZIP; the source package itself is not runnable. The validated 0.3.3 Windows portable package remains the stable developer baseline.
