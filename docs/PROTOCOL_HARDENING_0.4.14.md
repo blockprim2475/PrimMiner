@@ -6,9 +6,10 @@ GPU thermal gates, kernel, licensing, or continuous mining status.
 
 ## Changes
 
-- Shared Stratum JSON parsing rejects duplicate keys, explicit nonfinite
-  constants, nesting beyond 32 levels, invalid UTF-8, and parser recursion
-  failures. Brackets and escaped quotes in strings are handled normally.
+- Shared Stratum JSON parsing rejects duplicate keys, nonfinite constants
+  and numbers overflowing to infinity, nesting beyond 32 levels, invalid
+  UTF-8, and parser recursion failures. Brackets and escaped quotes in
+  strings are handled normally.
 - CPU bounded pilot records accepted only on JSON true, rejected only on
   JSON false, unknown on malformed/missing/lost/error acknowledgement, and
   not submitted when the scan found no candidate or stopped before send.
@@ -21,8 +22,12 @@ GPU thermal gates, kernel, licensing, or continuous mining status.
   its validated nonce count but cannot submit. A timed-out native process
   contributes no completed count. OS/process/driver scheduling and cleanup
   can extend wall-clock duration; this is not a hard real-time guarantee.
-- CPU native reply is bounded to 4096 characters, strictly parsed, and
-  must explicitly contain nonce (including null for a full no-hit scan).
+- CPU and variable GPU native replies are bounded to 4096 characters;
+  fixed GPU mock replies to 32768 characters, checked after capture.
+  All four native scan adapters use explicit strict UTF-8 decoding and
+  the same strict JSON object parser. Bounded CPU replies must explicitly
+  contain nonce (including null for a full no-hit scan). Existing
+  candidate verification and GPU workload limits remain unchanged.
 
 ## Local evidence
 
@@ -34,8 +39,13 @@ CMake was not installed in this workspace, so no local CTest, Qt,
 packaging, Windows, macOS or physical OpenCL claims are made.
 
 Executed these Python regression suites using that native CLI:
-- test_pilot.py: 13 tests passed, including 9 acknowledgement outcomes,
-  3 overdue/timeout cases and malformed JSON cases.
+- test_pilot.py: 15 tests passed, including 9 acknowledgement outcomes,
+  3 overdue/timeout cases, malformed pool JSON and native-reply regression
+  fixtures. The new regression initially failed (16 assertion failures
+  and 2 errors); after hardening, four adapters reject ambiguous,
+  nonfinite, deeply nested, invalid UTF-8, non-object and oversized
+  synthetic output before any submit call. Unambiguous GPU-adapter
+  output is also accepted at the parser boundary.
 - test_stratum.py: 7 passed.
 - test_gpu_pilot.py: 6 passed with a CPU reference surrogate.
 - test_gpu_mock_pool.py: 4 passed with a CPU reference surrogate.

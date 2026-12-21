@@ -101,11 +101,27 @@ def strict_json(line):
     def invalid_constant(_value):
         raise ValueError('nonfinite JSON constant')
 
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError('nonfinite JSON number')
+        return number
+
     try:
         return json.loads(line, object_pairs_hook=unique_pairs,
-                          parse_constant=invalid_constant)
+                          parse_constant=invalid_constant, parse_float=finite_float)
     except RecursionError as exc:
         raise ValueError('excessive JSON nesting') from exc
+
+
+def native_scan_json(output, max_length=4096):
+    """Apply the same strict parser to a bounded local native scan reply."""
+    if len(output) > max_length:
+        raise ValueError('oversized native scan response')
+    result = strict_json(output)
+    if not isinstance(result, dict):
+        raise ValueError('invalid native scan response')
+    return result
 
 
 def run_core(args, **kwargs):
@@ -288,8 +304,8 @@ class Session:
             raise ValueError('bounded scan only')
         # C++ reference engine runs a single bounded batch; no GPU or persistent miner.
         raw = job.node_header(self.extra1, extra2, 0)
-        answer = run_core([core,'scan-node',raw.hex(),target.to_bytes(32,'big').hex(),str(limit)],capture_output=True,text=True,check=True,timeout=15)
-        output = json.loads(answer.stdout)
+        answer = run_core([core,'scan-node',raw.hex(),target.to_bytes(32,'big').hex(),str(limit)],capture_output=True,encoding='utf-8',errors='strict',check=True,timeout=15)
+        output = native_scan_json(answer.stdout)
         if output['nonce'] is None:
             return {'accepted':False,'attempted':output['attempted'],'reason':'no candidate'}
         n = output['nonce']
@@ -334,14 +350,12 @@ class Session:
             raw = job.node_header(self.extra1, extra2, 0)
             try:
                 answer = run_core([core, 'scan-node', raw.hex(), target.to_bytes(32,'big').hex(), str(count), str(start)],
-                                  capture_output=True,text=True,check=True,timeout=min(15, remaining))
+                                  capture_output=True,encoding='utf-8',errors='strict',check=True,timeout=min(15, remaining))
             except subprocess.TimeoutExpired:
                 # A killed/incomplete batch contributes no verified progress.
                 return report('native scan timed out; no share submitted')
-            if len(answer.stdout)>4096:
-                raise ValueError('oversized core scan response')
-            output = strict_json(answer.stdout)
-            if not isinstance(output, dict) or 'nonce' not in output:
+            output = native_scan_json(answer.stdout)
+            if 'nonce' not in output:
                 raise ValueError('invalid core scan response')
             n, tried = output.get('nonce'), output.get('attempted')
             if type(tried) is not int or not 1 <= tried <= count or (n is None and tried != count) or (n is not None and (type(n) is not int or n != start+tried-1)):

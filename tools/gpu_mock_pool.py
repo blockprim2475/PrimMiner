@@ -4,7 +4,7 @@ import socket
 import sys
 import threading
 from pathlib import Path
-from stratum import Job, Session, share_digest, share_target, run_core
+from stratum import Job, Session, share_digest, share_target, run_core, native_scan_json
 
 EXTRA1=bytes.fromhex("11223344")
 EXTRA2=bytes(4)
@@ -56,12 +56,10 @@ def gpu_scanner(core,index):
     def scan(job):
         print(f"Running bounded GPU mock job {job}...",file=sys.stderr,flush=True)
         r=run_core([str(core),"gpu-mock-scan",str(index),str(job)],
-                   capture_output=True,text=True,timeout=20)
+                   capture_output=True,encoding="utf-8",errors="strict",timeout=20)
         if r.returncode:
             raise RuntimeError("GPU mock scan blocked or failed: "+r.stderr.strip()[:512])
-        if len(r.stdout)>32768:
-            raise ValueError("oversized scan response")
-        return json.loads(r.stdout)
+        return native_scan_json(r.stdout, max_length=32768)
     return scan
 
 

@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from stratum import Job, Session, run_core, share_digest, share_target
+from stratum import Job, Session, run_core, share_digest, share_target, native_scan_json
 from gpu_mock_pool import EXTRA1, EXTRA2, WORKER, DIFFICULTY, COUNT, fields, expected_candidates
 
 HASH_CAP=8192
@@ -26,12 +26,10 @@ def gpu_scanner(core,index):
         print(f"Running bounded GPU pilot batch ({count} nonces)...",file=sys.stderr,flush=True)
         r=run_core([str(core),"gpu-pilot-scan",str(index),raw.hex(),
                     target.to_bytes(32,"big").hex(),str(count),str(start),"--confirm-local-gpu"],
-                   capture_output=True,text=True,timeout=timeout)
+                   capture_output=True,encoding="utf-8",errors="strict",timeout=timeout)
         if r.returncode:
             raise RuntimeError("GPU pilot blocked or failed: "+r.stderr.strip()[:512])
-        if len(r.stdout)>4096:
-            raise ValueError("oversized GPU scan response")
-        return json.loads(r.stdout)
+        return native_scan_json(r.stdout)
     return scan
 
 
