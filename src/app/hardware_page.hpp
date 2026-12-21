@@ -66,6 +66,7 @@ class HardwarePage final : public QWidget {
     bool cpuMonitoring=false,cpuThermalFailed=false;
     QPushButton *discover,*gpuTest,*cancel,*telemetry,*monitored,*targetSearch;
     QSpinBox* duration;
+    QPushButton *durationDown,*durationUp;
     QComboBox* intensity;
     QComboBox* verificationWorkers;
     QComboBox* diagnosticBudget;
@@ -201,7 +202,10 @@ class HardwarePage final : public QWidget {
         targetSearch->setEnabled(selected);
         monitored->setToolTip(!idle?"Wait for the current operation to finish.":!selected?
             "Discover local GPUs and select an entry first.":"Run an explicit bounded offline diagnostic with the current settings.");
-        duration->setEnabled(idle);intensity->setEnabled(idle);verificationWorkers->setEnabled(idle);diagnosticBudget->setEnabled(idle);
+        duration->setEnabled(idle);
+        durationDown->setEnabled(idle&&duration->value()>duration->minimum());
+        durationUp->setEnabled(idle&&duration->value()<duration->maximum());
+        intensity->setEnabled(idle);verificationWorkers->setEnabled(idle);diagnosticBudget->setEnabled(idle);
         cancel->setEnabled(benchmarking&&mode!=Mode::Refresh&&!cancelled&&!timedOut);
     }
     void drain(){
@@ -393,20 +397,52 @@ class HardwarePage final : public QWidget {
             output=listing.toUtf8();return done(clean);
         };
         select(original);
+        // Real click handlers, both bounds, editable value, and busy-state locking.
+        duration->setValue(5);
+        if(!durationDown->isEnabled()||!durationUp->isEnabled())return false;
+        durationDown->click();
+        if(duration->value()!=4)return false;
+        durationUp->click();
+        if(duration->value()!=5)return false;
+        for(int n=5;n<10;++n){
+            durationUp->click();if(duration->value()!=n+1)return false;
+        }
+        durationUp->click();
+        if(duration->value()!=10||durationUp->isEnabled()||!durationDown->isEnabled())return false;
+        for(int n=10;n>1;--n){
+            durationDown->click();if(duration->value()!=n-1)return false;
+        }
+        durationDown->click();
+        if(duration->value()!=1||durationDown->isEnabled()||!durationUp->isEnabled())return false;
+        durationUp->click();
+        if(duration->value()!=2||!durationDown->isEnabled())return false;
         for(int run=0;run<20;++run){
             const int workers=run%2?8:4;
             const unsigned budget=run%2?primminer::gpu_monitor_extended_hashes:primminer::gpu_monitor_standard_hashes;
             verificationWorkers->setCurrentIndex(verificationWorkers->findData(workers));
             diagnosticBudget->setCurrentIndex(diagnosticBudget->findData(budget));
-            duration->setValue(run%2?10:5);intensity->setCurrentIndex(2);
+            const int requestedDuration=run%2?10:5;
+            while(duration->value()<requestedDuration){
+                const int before=duration->value();durationUp->click();
+                if(duration->value()!=before+1)return false;
+            }
+            while(duration->value()>requestedDuration){
+                const int before=duration->value();durationDown->click();
+                if(duration->value()!=before-1)return false;
+            }
+            intensity->setCurrentIndex(2);
             const QStringList expected{"gpu-monitored-test","1",QString::number(duration->value()),"3",
                 QString::number(workers),QString::number(budget)};
             if(!monitored->isEnabled()||monitoredArguments(gpuEntry->currentData().toInt())!=expected||
                !finishTest(true)||!checking||!benchmarking||mode!=Mode::Refresh||
-               monitored->isEnabled()||cancel->isEnabled()||diagnosticBudget->isEnabled())return false;
+               monitored->isEnabled()||cancel->isEnabled()||diagnosticBudget->isEnabled()||
+               duration->isEnabled()||durationDown->isEnabled()||durationUp->isEnabled())return false;
+            durationDown->click();durationUp->click();
+            if(duration->value()!=requestedDuration)return false;
             const auto prior=report->toPlainText();
             if(finishRefresh(original,true)||checking||benchmarking||!monitored->isEnabled()||
-               !diagnosticBudget->isEnabled()||gpuEntry->currentData().toInt()!=1||
+               !diagnosticBudget->isEnabled()||!duration->isEnabled()||!durationDown->isEnabled()||
+               durationUp->isEnabled()!=(requestedDuration<10)||gpuEntry->currentData().toInt()!=1||
                report->toPlainText()!=prior||live->text()!="GPU sample: fixture"||
                monitoredArguments(gpuEntry->currentData().toInt())!=expected)return false;
         }
@@ -469,7 +505,22 @@ public:
         cancel=new QPushButton("Cancel GPU test");controls->addWidget(cancel);layout->addLayout(controls);
         auto* guardRow=new QHBoxLayout;
         telemetry=new QPushButton("Read GPU sensors");guardRow->addWidget(telemetry);
-        guardRow->addWidget(new QLabel("Duration (s)"));duration=new QSpinBox;duration->setRange(1,10);duration->setValue(5);guardRow->addWidget(duration);
+        guardRow->addWidget(new QLabel("Duration (s)"));
+        // Use ordinary push buttons instead of tiny platform/style-dependent spin-box arrows.
+        // Keep the editable numeric input and its existing 1–10 second safety bound.
+        durationDown=new QPushButton("−");durationUp=new QPushButton("+");
+        durationDown->setAccessibleName("Decrease diagnostic duration");
+        durationUp->setAccessibleName("Increase diagnostic duration");
+        durationDown->setToolTip("Decrease by one second (minimum 1 s)");
+        durationUp->setToolTip("Increase by one second (maximum 10 s)");
+        for(auto* button:{durationDown,durationUp}){
+            button->setFixedWidth(42);
+            button->setStyleSheet("QPushButton { padding: 6px 8px; }");
+        }
+        duration=new QSpinBox;duration->setRange(1,10);duration->setValue(5);
+        duration->setButtonSymbols(QAbstractSpinBox::NoButtons);duration->setAlignment(Qt::AlignCenter);
+        duration->setMinimumWidth(60);duration->setToolTip("Type 1–10 seconds or use the minus and plus buttons.");
+        guardRow->addWidget(durationDown);guardRow->addWidget(duration);guardRow->addWidget(durationUp);
         guardRow->addWidget(new QLabel("Intensity"));intensity=new QComboBox;intensity->addItem("Low",1);intensity->addItem("Medium",2);intensity->addItem("High",3);intensity->setToolTip("Low: 128 with 10 ms pause. Medium: 256 with 5 ms pause. High: adaptive 512–4096 with no pause. Not a GPU utilization target.");guardRow->addWidget(intensity);
         layout->addLayout(guardRow);
         auto* verifyRow=new QHBoxLayout;
@@ -511,6 +562,9 @@ public:
         query=new QProcess(this);timeout.setSingleShot(true);updateControls();
         if(!discover->isEnabled())status->setText("Local inspection helper not packaged for this platform.");
         connect(gpuEntry,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int){updateControls();});
+        connect(durationDown,&QPushButton::clicked,this,[this]{if(durationDown->isEnabled())duration->stepDown();});
+        connect(durationUp,&QPushButton::clicked,this,[this]{if(durationUp->isEnabled())duration->stepUp();});
+        connect(duration,qOverload<int>(&QSpinBox::valueChanged),this,[this](int){updateControls();});
         connect(discover,&QPushButton::clicked,this,[this]{begin(Mode::Inventory);});
         connect(gpuTest,&QPushButton::clicked,this,[this]{begin(Mode::Benchmark);});
         connect(telemetry,&QPushButton::clicked,this,[this]{begin(Mode::Telemetry);});
