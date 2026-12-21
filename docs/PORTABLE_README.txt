@@ -85,6 +85,32 @@ job wait, native scans and acknowledgement. A non-boolean or missing share
 response is unknown, not rejected; no automatic retry. Strict JSON rejects
 ambiguous replies. This is a protocol-hardening alpha, not continuous mining.
 See docs/PROTOCOL_HARDENING_0.4.14.md in source.
+
+Separate 60-second offline diagnostic (internal alpha):
+In Hardware, discover your local GPU and select intensity and CPU verification
+workers. Run a short Standard monitored diagnostic first. Once it passes,
+click Run 60-second test and explicitly confirm. The short duration and short
+hash cap do not apply to this dedicated profile. It ends after 60 measured
+seconds or 134,217,728 verified digests, whichever comes first; setup is
+outside measured time and an in-flight batch may extend it. There is no
+automatic repeat or continuous mining. Every synthetic digest is verified.
+Exact NVIDIA sensor identity and valid temperature below 75 C remain required
+before and between batches. CPU temperature is advisory, not a workload guard.
+Stay with the computer; cancel if it becomes unstable or unusually hot.
+Cancel terminates the helper and accepts no completed result. A 100-second
+UI watchdog includes setup and cleanup; it does not guarantee interruption
+of a stalled hardware driver. The chart retains the 60-second samples.
+Read the stop reason: a hash-cap stop does not demonstrate the full minute.
+The report separates host enqueue, blocking read plus kernel wait (not
+kernel-only or transfer-only), complete CPU verification, other loop time,
+telemetry sample count and highest sampled GPU temperature. The log includes
+sampled utilization, fan and board power when available.
+Optional CLI (same fixed profile, explicit confirmation required):
+  primminer-cli.exe gpu-monitored-60 INDEX INTENSITY WORKERS --confirm-local-gpu
+No network, pool, wallet, rewards, or ASIC access. Five- and thirty-minute
+profiles are not implemented. Validate the full minute and thermal readings
+on hardware before considering a longer profile.
+
 Copper Dark is included free. No developer mining fees or subscriptions.
 Heritage Collection: planned $4.95 USD entire direct-download library.
 Other future premium interfaces: $9.95 each. Theme import is not implemented.

@@ -111,8 +111,8 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
     if(!valid_verifier_workers(verification_workers)){
         out.state=GpuSelfcheckResult::State::Failed;out.message="CPU verification workers must be 1, 2, 4 or 8";return out;
     }
-    if(!valid_gpu_monitor_hash_cap(hash_cap)||
-       (persistent_fixture&&hash_cap!=gpu_monitor_standard_hashes)){
+    if((seconds&&!valid_gpu_monitor_budget(seconds,hash_cap))||
+       (!seconds&&hash_cap!=gpu_monitor_standard_hashes)){
         out.state=GpuSelfcheckResult::State::Failed;out.message="Invalid diagnostic hash cap";return out;
     }
     if(persistent_fixture&&(device_type!=cl_cpu||seconds||benchmark)){
@@ -327,17 +327,25 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
             out.monitored_requested_seconds=seconds;
             thermal_check();
             out.persistent_setup_seconds=std::chrono::duration<double>(clock::now()-setup_started).count();
-            auto persistent_batch=[&](ClUInt start,std::size_t count){
+            auto persistent_batch=[&](ClUInt start,std::size_t count,
+                std::optional<clock::time_point> deadline=std::nullopt)->std::optional<double>{
                 if(count<1||count>gpu_monitor_batch_max||
                    std::uint64_t(start)+count>std::uint64_t(std::numeric_limits<ClUInt>::max())+1||
                    count>hash_cap-out.verified_monitored_hashes)
                     throw std::runtime_error("Invalid persistent diagnostic batch");
                 check(set_arg(kernel.value,1,sizeof(start),&start),"Persistent nonce argument");
                 thermal_check();
+                // If telemetry consumed the remaining budget, do not enqueue a new batch.
                 const auto dispatch_started=clock::now();
+                if(deadline&&!gpu_monitor_can_dispatch(dispatch_started,*deadline,out.verified_monitored_hashes,hash_cap))
+                    return std::nullopt;
                 check(enqueue(queue.value,kernel.value,1,nullptr,&count,nullptr,0,nullptr,nullptr),"Persistent fixture dispatch");
+                const auto enqueued=clock::now();
                 check(read(queue.value,output.value,1,0,count*32u,digests.data(),0,nullptr,nullptr),"Persistent fixture read");
-                const auto dispatch_seconds=std::chrono::duration<double>(clock::now()-dispatch_started).count();
+                const auto read_finished=clock::now();
+                const auto dispatch_seconds=std::chrono::duration<double>(read_finished-dispatch_started).count();
+                const auto enqueue_seconds=std::chrono::duration<double>(enqueued-dispatch_started).count();
+                const auto read_seconds=std::chrono::duration<double>(read_finished-enqueued).count();
                 thermal_check();
                 const auto verify_started=clock::now();
                 verifier.verify(work,start,static_cast<unsigned>(count),
@@ -349,6 +357,8 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
                 ++out.monitored_batches;
                 out.monitored_largest_batch=std::max(out.monitored_largest_batch,static_cast<unsigned>(count));
                 out.monitored_dispatch_read_seconds+=dispatch_seconds;
+                out.monitored_enqueue_seconds+=enqueue_seconds;
+                out.monitored_blocking_read_seconds+=read_seconds;
                 out.monitored_cpu_verify_seconds+=verify_seconds;
                 return dispatch_seconds;
             };
@@ -368,14 +378,17 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
                 auto publish=[&]{
                     auto s=monitor->sample();const auto blocked=thermal_block(s.temperature);
                     if(!blocked.empty())throw std::runtime_error(blocked);
+                    ++out.monitored_telemetry_samples;
+                    out.monitored_highest_sampled_temperature=std::max(out.monitored_highest_sampled_temperature,*s.temperature);
                     if(progress)progress(out.verified_monitored_hashes,std::chrono::duration<double>(clock::now()-begun).count(),s);
                 };
-                while(clock::now()<deadline&&out.verified_monitored_hashes<hash_cap){
+                while(gpu_monitor_can_dispatch(clock::now(),deadline,out.verified_monitored_hashes,hash_cap)){
                     if(clock::now()>=next_sample){publish();next_sample=clock::now()+std::chrono::milliseconds(250);}
                     if(clock::now()>=deadline)break;
                     const auto count=policy.next(hash_cap-out.verified_monitored_hashes);
-                    const auto latency=persistent_batch(0x01000000u+out.verified_monitored_hashes,count);
-                    policy.observe(latency);
+                    const auto latency=persistent_batch(0x01000000u+out.verified_monitored_hashes,count,deadline);
+                    if(!latency)break;
+                    policy.observe(*latency);
                     if(policy.pause_ms())std::this_thread::sleep_for(std::chrono::milliseconds(policy.pause_ms()));
                 }
                 thermal_check();publish();
@@ -383,6 +396,12 @@ GpuSelfcheckResult run(ClULong device_type,unsigned index,bool benchmark,unsigne
             }
             out.monitored_seconds=std::chrono::duration<double>(clock::now()-begun).count();
             if(out.verified_monitored_hashes==0||out.monitored_batches==0||
+               (seconds&&(out.monitored_telemetry_samples<2||
+                 (!out.monitored_hash_cap_reached&&out.monitored_seconds<seconds)))||
+               !std::isfinite(out.monitored_enqueue_seconds)||out.monitored_enqueue_seconds<0||
+               !std::isfinite(out.monitored_blocking_read_seconds)||out.monitored_blocking_read_seconds<0||
+               std::abs(out.monitored_enqueue_seconds+out.monitored_blocking_read_seconds-
+                 out.monitored_dispatch_read_seconds)>0.000001||
                !std::isfinite(out.monitored_seconds)||out.monitored_seconds<=0||
                !std::isfinite(out.monitored_dispatch_read_seconds)||out.monitored_dispatch_read_seconds<=0||
                !std::isfinite(out.monitored_cpu_verify_seconds)||out.monitored_cpu_verify_seconds<=0||
@@ -427,6 +446,12 @@ GpuSelfcheckResult gpu_monitored_test(unsigned index,unsigned seconds,unsigned i
     if(!valid_verifier_workers(verification_workers)){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="CPU verification workers must be 1, 2, 4 or 8.";return r;}
     if(!valid_gpu_monitor_hash_cap(hash_cap)){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="Hash cap must be 1048576 (standard) or 4194304 (extended).";return r;}
     return run(cl_gpu,index,false,seconds,intensity,std::move(progress),false,verification_workers,hash_cap);
+}
+GpuSelfcheckResult gpu_monitored_sustained_test(unsigned index,unsigned intensity,MonitorProgress progress,unsigned verification_workers){
+    if(intensity<1||intensity>3){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="Intensity must be 1..3.";return r;}
+    if(!valid_verifier_workers(verification_workers)){GpuSelfcheckResult r;r.state=GpuSelfcheckResult::State::Failed;r.message="CPU verification workers must be 1, 2, 4 or 8.";return r;}
+    return run(cl_gpu,index,false,gpu_monitor_sustained_seconds,intensity,std::move(progress),false,
+        verification_workers,gpu_monitor_sustained_hashes);
 }
 GpuSelfcheckResult detail::opencl_cpu_fixture(){return run(cl_cpu,1,false);}
 GpuSelfcheckResult detail::opencl_cpu_target_fixture(){return run(cl_cpu,1,false,0,0,{},false,1,gpu_monitor_standard_hashes,true);}
