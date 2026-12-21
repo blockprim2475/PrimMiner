@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from stratum import Session, Job, DIFF1, share_digest
+from stratum import Session, Job, DIFF1, share_digest, strict_json, share_target
 from testnet_pilot import config, valid_worker
 CORE=sys.argv.pop(1)
 PILOT_PREFIX=[os.environ['PRIMMINER_PILOT_EXE']] if os.environ.get('PRIMMINER_PILOT_EXE') else [sys.executable,str(Path(__file__).resolve().parents[1]/'tools/testnet_pilot.py')]
@@ -110,6 +110,101 @@ class Tests(unittest.TestCase):
             def spy(args,**kw):calls.append((int(args[-1]),int(args[-2])));return real(args,**kw)
             with patch('stratum.subprocess.run',side_effect=spy):res=s.run_bounded('fixture',CORE,1,limit=13,batch=5)
             self.assertEqual(calls,[(0,5),(5,5),(10,3)]);self.assertEqual(res['attempted'],13);self.assertFalse(res['submitted'])
+            self.assertIsNone(res['accepted'])
+            self.assertEqual(res['acknowledgement'],'not submitted')
+            self.assertEqual(res['automatic_retries'],0)
+    def test_acknowledgement_is_strict_and_never_retried(self):
+        cases=[
+            ('true','accepted',True),('false','rejected',False),
+            ('null','unknown',None),('1','unknown',None),
+            ('"true"','unknown',None),('duplicate','unknown',None),
+            ('missing','unknown',None),('error','unknown',None),
+            ('disconnect','unknown',None),
+        ]
+        for response,ack,accepted in cases:
+            with self.subTest(response=response):
+                a,b=socket.socketpair()
+                with a,b:
+                    s=self.session(a);requests=[];errors=[]
+                    def server():
+                        try:
+                            b.settimeout(5)
+                            with b.makefile('rb') as reader:
+                                req=json.loads(reader.readline(65537));requests.append(req)
+                                if response=='disconnect':
+                                    b.shutdown(socket.SHUT_RDWR);return
+                                ident=str(req['id'])
+                                if response=='duplicate':
+                                    line='{"id":'+ident+',"result":true,"result":false}'
+                                elif response=='missing':
+                                    line='{"id":'+ident+',"error":null}'
+                                elif response=='error':
+                                    line='{"id":'+ident+',"result":false,"error":[20,"error",null]}'
+                                else:
+                                    line='{"id":'+ident+',"result":'+response+',"error":null}'
+                                b.sendall((line+'\n').encode())
+                                self.assertEqual(reader.read(1),b'')
+                        except Exception as exc:errors.append(exc)
+                    t=threading.Thread(target=server,daemon=True);t.start()
+                    try:
+                        result=s.run_bounded('fixture',CORE,1,limit=10,batch=2)
+                    finally:
+                        try:a.shutdown(socket.SHUT_RDWR)
+                        except OSError:pass
+                        t.join(6)
+                    self.assertFalse(t.is_alive())
+                    self.assertEqual(errors,[])
+                    self.assertEqual([r['method'] for r in requests],['mining.submit'])
+                    self.assertTrue(result['submitted'])
+                    self.assertIs(result['accepted'],accepted)
+                    self.assertEqual(result['acknowledgement'],ack)
+                    self.assertEqual(result['automatic_retries'],0)
+    def test_overdue_and_timed_out_scan_submit_nothing(self):
+        for scenario in ('late','timeout','short-budget'):
+            with self.subTest(scenario=scenario):
+                a,b=socket.socketpair()
+                with a,b:
+                    s=self.session(a);clock=[100.0]
+                    def fake_scan(args,**kw):
+                        if scenario=='short-budget':
+                            self.assertAlmostEqual(kw['timeout'],1.0)
+                        else:
+                            self.assertEqual(kw['timeout'],15)
+                        if scenario!='late':
+                            raise subprocess.TimeoutExpired(args,kw['timeout'])
+                        real_digest=share_digest(s.job.prepared(EXTRA,bytes(4),0))
+                        clock[0]=146.0
+                        return subprocess.CompletedProcess(args,0,json.dumps(
+                            {'nonce':0,'attempted':1,'digest':real_digest.hex()}),'')
+                    original=s.drain_notifications
+                    def drain(deadline):
+                        original(deadline)
+                        if scenario=='short-budget':clock[0]=144.0
+                    with patch('stratum.time.monotonic',side_effect=lambda:clock[0]), \
+                         patch('stratum.run_core',side_effect=fake_scan), \
+                         patch.object(s,'drain_notifications',side_effect=drain):
+                        result=s.run_bounded('fixture',CORE,1,limit=10,batch=2)
+                    self.assertFalse(result['submitted'])
+                    self.assertIsNone(result['accepted'])
+                    self.assertEqual(result['automatic_retries'],0)
+                    self.assertEqual(result['attempted'],1 if scenario=='late' else 0)
+                    self.assertEqual(result['acknowledgement'],'not submitted')
+                    b.setblocking(False)
+                    with self.assertRaises(BlockingIOError):b.recv(1)
+    def test_strict_pool_json(self):
+        valid={'id':1,'result':'['*64+'escaped quote: " and backslash: '+chr(92)}
+        self.assertEqual(strict_json(json.dumps(valid)),valid)
+        for raw in [b'{"id":1,"id":2}',b'{"x":{"a":1,"a":2}}',
+                    b'{"result":NaN}',b'{"result":Infinity}',
+                    b'{"result":'+b'['*2000+b'0'+b']'*2000+b'}']:
+            with self.subTest(raw=raw[:40]):
+                with self.assertRaises(ValueError):strict_json(raw)
+                a,b=socket.socketpair()
+                with a,b:
+                    b.sendall(raw+b'\n')
+                    with self.assertRaises(ValueError):Session(a).receive()
+        with self.assertRaisesRegex(ValueError,'invalid difficulty'):
+            share_target(10**400,1)
     def test_stale_candidate_and_accept(self):
         a,b=socket.socketpair()
         with a,b:

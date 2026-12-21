@@ -1,4 +1,4 @@
-PrimMiner by BlockPrim | 0.4.13-alpha | Windows x64
+PrimMiner by BlockPrim | 0.4.14-alpha | Windows x64
 =====================================================
 1. Extract the ENTIRE portable ZIP into a local folder.
 2. Double-click PrimMiner.exe. Keep all DLLs, diagnostics and platforms folders.
@@ -80,6 +80,11 @@ exit code. No pool endpoint, payout address or public network connection.
 Do not run the separate operator-gated testnet CLI pilot before this
 physical fixture passes and the pool operator confirms settings.
 See docs/GPU_TESTNET_PILOT_0.4.13.md in source.
+New in 0.4.14: the bounded CPU pilot uses one deadline for the post-authorization
+job wait, native scans and acknowledgement. A non-boolean or missing share
+response is unknown, not rejected; no automatic retry. Strict JSON rejects
+ambiguous replies. This is a protocol-hardening alpha, not continuous mining.
+See docs/PROTOCOL_HARDENING_0.4.14.md in source.
 Copper Dark is included free. No developer mining fees or subscriptions.
 Heritage Collection: planned $4.95 USD entire direct-download library.
 Other future premium interfaces: $9.95 each. Theme import is not implemented.
